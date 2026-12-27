@@ -14,7 +14,7 @@ export function FaqSection() {
           <p className="font-ledger text-[11px] font-medium uppercase tracking-[0.2em] text-[#C85A32]">
             Straight answers
           </p>
-          <h2 className="font-editorial mt-3 text-4xl leading-[1.06] tracking-[-0.02em] text-[#111827]">
+          <h2 className="mt-3 text-3xl font-extrabold leading-[1.08] tracking-[-0.03em] text-[#111827]">
             Questions from real trade counters.
           </h2>
         </div>

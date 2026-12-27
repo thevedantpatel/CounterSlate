@@ -200,8 +200,55 @@ export default function OrdersPage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <AskBusinessBar />
+
+      {staff.role !== 'godown' && (
+        <div className="no-scrollbar -mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-0.5">
+          <Link
+            href="/new-order"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#111827] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#C85A32]"
+          >
+            + New Bill / DC
+          </Link>
+          <Link
+            href="/money"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition hover:border-[#C85A32]/40 hover:bg-[#FBF1EC]"
+          >
+            Money &amp; Galla
+          </Link>
+          <Link
+            href="/history"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition hover:border-[#C85A32]/40 hover:bg-[#FBF1EC]"
+          >
+            Quotes &amp; E-Way
+          </Link>
+          <Link
+            href="/parties"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition hover:border-[#C85A32]/40 hover:bg-[#FBF1EC]"
+          >
+            Parties &amp; CRM
+          </Link>
+          <Link
+            href="/stock"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition hover:border-[#C85A32]/40 hover:bg-[#FBF1EC]"
+          >
+            Stock &amp; Purchase
+          </Link>
+          <Link
+            href="/returns"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition hover:border-[#C85A32]/40 hover:bg-[#FBF1EC]"
+          >
+            Returns
+          </Link>
+          <Link
+            href="/settings"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition hover:border-[#C85A32]/40 hover:bg-[#FBF1EC]"
+          >
+            CA &amp; Tally XML
+          </Link>
+        </div>
+      )}
 
       {/* Clean Tab Switcher + Subtle Live Status (single calm row) */}
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">

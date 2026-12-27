@@ -482,6 +482,20 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                 </Link>
 
                 <Link
+                  href="/history"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex min-h-[48px] items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-slate-50/70 px-4 py-3 text-sm font-semibold text-slate-900"
+                >
+                  <span className="flex items-center gap-3">
+                    <FileSpreadsheet className="h-4 w-4 shrink-0 text-[#C85A32]" />
+                    History, Quotes &amp; E-Way
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap text-xs text-slate-400">
+                    Bills &amp; DCs →
+                  </span>
+                </Link>
+
+                <Link
                   href="/returns"
                   onClick={() => setMobileMenuOpen(false)}
                   className="flex min-h-[48px] items-center justify-between rounded-2xl border border-slate-200/80 bg-slate-50/70 px-4 py-3 text-sm font-semibold text-slate-900"

@@ -136,8 +136,8 @@ export function CounterDayWalkthrough() {
           <p className="font-ledger text-[11px] font-medium uppercase tracking-[0.2em] text-[#C85A32]">
             A day at a real counter
           </p>
-          <h2 className="font-editorial mt-3 text-4xl leading-[1.06] tracking-[-0.02em] text-[#111827] sm:text-5xl">
-            Four moments every distributor already knows by heart.
+          <h2 className="mt-3 text-3xl font-extrabold leading-[1.08] tracking-[-0.03em] text-[#111827] sm:text-5xl">
+            Four moments every distributor knows by heart.
           </h2>
         </div>
 

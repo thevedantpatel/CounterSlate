@@ -177,7 +177,7 @@ export function MidnightSidebar({
               prefetch
               className={`flex items-center justify-between rounded-xl px-3 py-2.5 text-[13px] font-medium transition active:scale-[0.98] ${
                 active
-                  ? 'bg-[#FBF1EC] font-semibold text-[#111827]'
+                  ? 'bg-[#111827] font-semibold text-white shadow-sm'
                   : 'text-[#5C6470] hover:bg-[#FAF9F6] hover:text-[#151921]'
               }`}
             >

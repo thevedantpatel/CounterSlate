@@ -154,67 +154,78 @@ export default function MarketingHomePage() {
       <LandingNavbar />
 
       <main>
-        {/* ASYMMETRIC EDITORIAL HERO */}
-        <section className="px-4 pb-16 pt-12 sm:px-6 sm:pb-24 sm:pt-20">
+        {/* BOLD FINTECH HERO */}
+        <section className="relative overflow-hidden px-4 pb-16 pt-10 sm:px-6 sm:pb-24 sm:pt-16">
           <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-10">
             {/* Left Copy Column */}
             <div className="lg:col-span-7">
-              <p className="font-ledger text-[11px] font-medium uppercase tracking-[0.2em] text-[#5C6470]">
-                Tiles · Plywood · Pipes · Sanitary · Hardware
-              </p>
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-1.5 shadow-xs">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                <span className="font-ledger text-[10px] font-semibold uppercase tracking-[0.16em] text-[#111827]">
+                  Tiles · Plywood · Pipes · Sanitary · Hardware
+                </span>
+              </div>
 
-              <h1 className="font-editorial mt-5 text-5xl leading-[1.02] tracking-[-0.025em] text-[#111827] sm:text-6xl lg:text-[72px]">
-                Your counter runs on WhatsApp, cash, and trust.{' '}
-                <em className="text-[#C85A32]">Your software should too.</em>
+              <h1 className="mt-5 text-4xl font-extrabold leading-[1.03] tracking-[-0.035em] text-[#111827] sm:text-6xl lg:text-[64px]">
+                WhatsApp to A4 Challan in{' '}
+                <span className="text-[#C85A32]">15 seconds.</span>
               </h1>
 
-              <p className="mt-6 max-w-xl text-base leading-relaxed text-[#5C6470] sm:text-lg">
-                Turn Hinglish WhatsApp orders into 2-copy A4 challans in 15 seconds. Keep pakka GST
-                and kaccha memo separated with zero double-counting. Close your evening galla to the
-                exact rupee.
+              <p className="mt-5 max-w-xl text-base leading-relaxed text-[#5C6470] sm:text-lg">
+                Your counter runs on WhatsApp, cash, and trust. Lock tile shades, separate Pakka GST
+                from Kaccha Memo with zero double-counting, and close your evening galla to the exact rupee.
               </p>
 
-              <div className="mt-8 flex flex-wrap items-center gap-5">
+              <div className="mt-8 flex flex-wrap items-center gap-3.5">
                 <Link
                   href="/login"
-                  className="inline-flex h-12 items-center gap-2 rounded-xl bg-[#111827] px-6 text-sm font-semibold text-white transition hover:bg-[#1E293B]"
+                  className="inline-flex h-12 items-center gap-2 rounded-full bg-[#111827] px-7 text-sm font-bold text-white shadow-lg shadow-[#111827]/15 transition hover:bg-[#C85A32]"
                 >
                   Open Your Counter Free
-                  <ArrowRight className="h-4 w-4 text-[#C85A32]" />
+                  <ArrowRight className="h-4 w-4" />
                 </Link>
                 <a
                   href="#day"
-                  className="text-sm font-semibold text-[#111827] underline decoration-[#C85A32]/60 underline-offset-4 transition hover:text-[#C85A32]"
+                  className="inline-flex h-12 items-center gap-2 rounded-full border border-[#DEDAD0] bg-white px-6 text-sm font-bold text-[#111827] transition hover:bg-[#F3F1EB]"
                 >
-                  Walk through a 10:30 AM order ↓
+                  Try Interactive Demo ↓
                 </a>
               </div>
 
-              <div className="mt-10 grid max-w-lg grid-cols-3 gap-4 border-t border-[#DEDAD0] pt-6">
-                <div>
-                  <p className="font-ledger text-2xl font-semibold text-[#111827]">15 sec</p>
-                  <p className="mt-0.5 text-xs text-[#5C6470]">WhatsApp to locked DC</p>
+              <div className="mt-10 grid max-w-xl grid-cols-3 gap-3">
+                <div className="rounded-2xl border border-[#E7E4DC] bg-white p-3.5 shadow-xs">
+                  <p className="font-ledger text-xl font-bold text-[#111827] sm:text-2xl">15 sec</p>
+                  <p className="mt-0.5 text-[11px] font-medium text-[#5C6470]">WhatsApp → Locked DC</p>
                 </div>
-                <div>
-                  <p className="font-ledger text-2xl font-semibold text-[#111827]">₹0</p>
-                  <p className="mt-0.5 text-xs text-[#5C6470]">Leak in Godown Mode</p>
+                <div className="rounded-2xl border border-[#E7E4DC] bg-white p-3.5 shadow-xs">
+                  <p className="font-ledger text-xl font-bold text-emerald-600 sm:text-2xl">₹0 Leak</p>
+                  <p className="mt-0.5 text-[11px] font-medium text-[#5C6470]">Godown Price Lock</p>
                 </div>
-                <div>
-                  <p className="font-ledger text-2xl font-semibold text-[#111827]">1 file</p>
-                  <p className="mt-0.5 text-xs text-[#5C6470]">Tally XML v2 for CA</p>
+                <div className="rounded-2xl border border-[#E7E4DC] bg-white p-3.5 shadow-xs">
+                  <p className="font-ledger text-xl font-bold text-[#C85A32] sm:text-2xl">1-Click</p>
+                  <p className="mt-0.5 text-[11px] font-medium text-[#5C6470]">Tally XML + E-Way</p>
                 </div>
               </div>
             </div>
 
-            {/* Right Tactile Printed A4 2-Copy Tear-Sheet DC */}
+            {/* Right Tactile Obsidian Stage + Printed A4 2-Copy Tear-Sheet DC */}
             <div className="lg:col-span-5">
-              <div className="relative mx-auto max-w-md">
+              <div className="relative mx-auto max-w-md rounded-3xl bg-[#0B0F17] p-4 shadow-[0_32px_80px_-24px_rgba(11,15,23,0.45)] ring-1 ring-white/10 sm:p-5">
+                {/* Live Fintech Status Bar */}
+                <div className="mb-3 flex items-center justify-between px-1 text-[10px] font-semibold text-slate-400">
+                  <span className="inline-flex items-center gap-1.5 text-emerald-400">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    LIVE COUNTER PREVIEW
+                  </span>
+                  <span className="font-ledger text-slate-400">A4 2-COPY DC</span>
+                </div>
+
                 {/* Floating real WhatsApp slip */}
-                <div className="relative z-10 -mb-4 ml-2 mr-8 rounded-2xl rounded-bl-sm border border-[#DEDAD0] bg-[#FFFFFF] px-4 py-3 shadow-[0_12px_30px_-16px_rgba(17,24,39,0.22)]">
-                  <p className="font-ledger text-[10px] uppercase tracking-wider text-[#C85A32]">
+                <div className="relative z-10 -mb-3 ml-1 mr-6 rounded-2xl rounded-bl-sm border border-emerald-400/30 bg-[#141B29] px-4 py-3 text-white shadow-lg">
+                  <p className="font-ledger text-[10px] uppercase tracking-wider text-emerald-400">
                     WhatsApp · 10:31 AM
                   </p>
-                  <p className="mt-0.5 text-xs font-medium text-[#111827]">
+                  <p className="mt-0.5 text-xs font-medium text-slate-100">
                     &ldquo;20 box kajaria 2x2 ivory B4 + 4 balti fevicol — Sharma site&rdquo;
                   </p>
                 </div>
@@ -312,31 +323,40 @@ export default function MarketingHomePage() {
         {/* INTERACTIVE "A DAY AT A REAL COUNTER" */}
         <CounterDayWalkthrough />
 
-        {/* FULL-BLEED DARK EDITORIAL MANIFESTO */}
-        <section className="bg-[#111827] py-20 text-white sm:py-24">
+        {/* FULL-BLEED DARK OBSIDIAN BENTO PROMISES */}
+        <section className="bg-[#0B0F17] py-20 text-white sm:py-24">
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
-            <p className="font-ledger text-[11px] uppercase tracking-[0.2em] text-[#C85A32]">
+            <p className="font-ledger text-[11px] uppercase tracking-[0.2em] text-emerald-400">
               Three promises legacy software refuses to make
             </p>
-            <div className="mt-10 grid grid-cols-1 divide-y divide-white/15 md:grid-cols-3 md:divide-x md:divide-y-0">
-              <div className="py-6 md:py-0 md:pr-8">
-                <h3 className="font-editorial text-3xl leading-[1.1] text-white">
+            <div className="mt-8 grid grid-cols-1 gap-5 md:grid-cols-3">
+              <div className="rounded-3xl border border-white/10 bg-[#141B29] p-7 transition hover:border-emerald-400/40">
+                <span className="font-ledger inline-flex rounded-full bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-400">
+                  ZERO ₹ LEAK
+                </span>
+                <h3 className="mt-4 text-2xl font-extrabold leading-tight tracking-tight text-white">
                   Your godown boy never sees a single rupee.
                 </h3>
                 <p className="mt-3 text-sm leading-relaxed text-slate-400">
                   Prices, buying costs, bank balances, and commissions are stripped at the server before anything reaches his phone.
                 </p>
               </div>
-              <div className="py-6 md:px-8 md:py-0">
-                <h3 className="font-editorial text-3xl leading-[1.1] text-white">
+              <div className="rounded-3xl border border-white/10 bg-[#141B29] p-7 transition hover:border-[#C85A32]/50">
+                <span className="font-ledger inline-flex rounded-full bg-[#C85A32]/20 px-2.5 py-1 text-[10px] font-semibold text-[#F28C66]">
+                  RAM-ONLY AI
+                </span>
+                <h3 className="mt-4 text-2xl font-extrabold leading-tight tracking-tight text-white">
                   Your purchase bills vanish from memory.
                 </h3>
                 <p className="mt-3 text-sm leading-relaxed text-slate-400">
                   Supplier PDFs, visiting cards, UPI screenshots, and voice notes are read in server RAM and dropped immediately.
                 </p>
               </div>
-              <div className="py-6 md:py-0 md:pl-8">
-                <h3 className="font-editorial text-3xl leading-[1.1] text-white">
+              <div className="rounded-3xl border border-white/10 bg-[#141B29] p-7 transition hover:border-sky-400/40">
+                <span className="font-ledger inline-flex rounded-full bg-sky-500/15 px-2.5 py-1 text-[10px] font-semibold text-sky-300">
+                  1-CLICK TALLY
+                </span>
+                <h3 className="mt-4 text-2xl font-extrabold leading-tight tracking-tight text-white">
                   Your kaccha memo never leaks into Tally.
                 </h3>
                 <p className="mt-3 text-sm leading-relaxed text-slate-400">
@@ -354,8 +374,8 @@ export default function MarketingHomePage() {
               <p className="font-ledger text-[11px] font-medium uppercase tracking-[0.2em] text-[#C85A32]">
                 Honest comparison
               </p>
-              <h2 className="font-editorial mt-3 text-4xl leading-[1.06] tracking-[-0.02em] text-[#111827] sm:text-5xl">
-                Built for trade counters, not accountants in back rooms.
+              <h2 className="mt-3 text-3xl font-extrabold leading-[1.08] tracking-[-0.03em] text-[#111827] sm:text-5xl">
+                Built for trade counters, not back-room accountants.
               </h2>
             </div>
 
@@ -424,9 +444,9 @@ export default function MarketingHomePage() {
         <FaqSection />
 
         {/* QUIET EDITORIAL CLOSING */}
-        <section className="border-t border-[#E7E4DC] bg-[#FAF9F6] px-4 py-24 sm:px-6 sm:py-32">
+        <section className="border-t border-[#E7E4DC] bg-[#FAF9F6] px-4 py-24 sm:px-6 sm:py-28">
           <div className="mx-auto max-w-4xl text-center">
-            <h2 className="font-editorial text-5xl leading-[1.04] tracking-[-0.025em] text-[#111827] sm:text-6xl">
+            <h2 className="text-4xl font-extrabold leading-[1.06] tracking-[-0.03em] text-[#111827] sm:text-6xl">
               Stop reconciling your shop at 10 PM.
             </h2>
             <p className="mx-auto mt-5 max-w-lg text-base text-[#5C6470]">
@@ -435,7 +455,7 @@ export default function MarketingHomePage() {
             <div className="mt-9">
               <Link
                 href="/login"
-                className="inline-flex h-13 items-center gap-2 rounded-xl bg-[#111827] px-8 py-3.5 text-sm font-semibold text-white transition hover:bg-[#C85A32]"
+                className="inline-flex h-13 items-center gap-2 rounded-full bg-[#111827] px-9 py-3.5 text-sm font-bold text-white shadow-lg shadow-[#111827]/15 transition hover:bg-[#C85A32]"
               >
                 Open Your Counter Free
                 <ArrowRight className="h-4 w-4" />
