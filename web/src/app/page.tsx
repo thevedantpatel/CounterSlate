@@ -449,8 +449,9 @@ export default function MarketingHomePage() {
             <h2 className="text-4xl font-extrabold leading-[1.06] tracking-[-0.03em] text-[#111827] sm:text-6xl">
               Stop reconciling your shop at 10 PM.
             </h2>
-            <p className="mx-auto mt-5 max-w-lg text-base text-[#5C6470]">
-              Set up in 30 seconds with your mobile number. Invite your godown team with zero rupee access today.
+            <p className="mx-auto mt-5 max-w-xl text-base text-[#5C6470]">
+              Start in 30 seconds with your mobile number — or send us your Tally, Vyapar, Busy, or
+              Excel sheets and we&apos;ll migrate your SKUs, parties &amp; opening balances in 48 hours free.
             </p>
             <div className="mt-9">
               <Link

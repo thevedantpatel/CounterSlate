@@ -68,7 +68,7 @@ export function PricingSection() {
               </button>
             </div>
             <p className="text-[11px] font-medium text-[#5C6470]">
-              14-day free trial · Prices exclude 18% GST · Cancel anytime
+              14-day free trial · 48-hour free data setup from Tally / Vyapar / Excel · Prices exclude 18% GST
             </p>
           </div>
         </div>
