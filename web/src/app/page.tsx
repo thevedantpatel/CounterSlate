@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   description:
     'Turn Hinglish WhatsApp orders into 2-copy A4 delivery challans & GST bills in 15 seconds. Dual-Book Khata with zero double-counting, evening galla closing, Godown Boy privacy lock, free E-Way Bill JSON & Tally Prime XML v2.',
   alternates: {
-    canonical: 'https://counterslate.in',
+    canonical: 'https://www.counterslate.in',
   },
 };
 
@@ -22,12 +22,12 @@ const STRUCTURED_DATA = {
   '@graph': [
     {
       '@type': 'Organization',
-      '@id': 'https://counterslate.in/#organization',
+      '@id': 'https://www.counterslate.in/#organization',
       name: 'CounterSlate',
-      url: 'https://counterslate.in',
+      url: 'https://www.counterslate.in',
       logo: {
         '@type': 'ImageObject',
-        url: 'https://counterslate.in/icon-512.png',
+        url: 'https://www.counterslate.in/icon-512.png',
         width: 512,
         height: 512,
       },
@@ -38,20 +38,20 @@ const STRUCTURED_DATA = {
     },
     {
       '@type': 'WebSite',
-      '@id': 'https://counterslate.in/#website',
-      url: 'https://counterslate.in',
+      '@id': 'https://www.counterslate.in/#website',
+      url: 'https://www.counterslate.in',
       name: 'CounterSlate',
       inLanguage: 'en-IN',
-      publisher: { '@id': 'https://counterslate.in/#organization' },
+      publisher: { '@id': 'https://www.counterslate.in/#organization' },
     },
     {
       '@type': 'SoftwareApplication',
-      '@id': 'https://counterslate.in/#software',
+      '@id': 'https://www.counterslate.in/#software',
       name: 'CounterSlate',
       applicationCategory: 'BusinessApplication',
       applicationSubCategory: 'Wholesale Distribution Billing, Inventory & Khata ERP',
       operatingSystem: 'Web, Android, iOS, Windows, macOS',
-      url: 'https://counterslate.in',
+      url: 'https://www.counterslate.in',
       inLanguage: ['en-IN', 'hi-IN', 'mr-IN', 'gu-IN'],
       description:
         'Counter billing, Hinglish WhatsApp AI orders, shade/batch stock locking, 2-copy A4 delivery challans, Dual-Book Khata, evening galla closing, E-Way Bill JSON & Tally Prime XML v2 for Indian building-material distributors.',
@@ -71,7 +71,7 @@ const STRUCTURED_DATA = {
           name: 'Standard Counter (Yearly)',
           price: '8999',
           priceCurrency: 'INR',
-          url: 'https://counterslate.in/#pricing',
+          url: 'https://www.counterslate.in/#pricing',
           availability: 'https://schema.org/InStock',
         },
         {
@@ -79,14 +79,14 @@ const STRUCTURED_DATA = {
           name: 'Pro Distribution (Yearly)',
           price: '17999',
           priceCurrency: 'INR',
-          url: 'https://counterslate.in/#pricing',
+          url: 'https://www.counterslate.in/#pricing',
           availability: 'https://schema.org/InStock',
         },
       ],
     },
     {
       '@type': 'FAQPage',
-      '@id': 'https://counterslate.in/#faq-schema',
+      '@id': 'https://www.counterslate.in/#faq-schema',
       mainEntity: FAQS.map((item) => ({
         '@type': 'Question',
         name: item.q,

@@ -1,7 +1,7 @@
 import type { MetadataRoute } from 'next';
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const baseUrl = 'https://counterslate.in';
+  const baseUrl = 'https://www.counterslate.in';
   const lastModified = new Date('2026-12-27');
 
   return [

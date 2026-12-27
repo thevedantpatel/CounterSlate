@@ -4,7 +4,7 @@ import { InstallAppBanner } from '@/components/pwa/InstallAppBanner';
 import './globals.css';
 
 export const metadata: Metadata = {
-  metadataBase: new URL('https://counterslate.in'),
+  metadataBase: new URL('https://www.counterslate.in'),
   title: {
     default: 'CounterSlate — Billing, Stock & Khata Software for Indian Building-Material Distributors',
     template: '%s | CounterSlate',
@@ -29,7 +29,7 @@ export const metadata: Metadata = {
     'NIC E-Invoice JSON software India',
     'Indian wholesale distribution software',
   ],
-  authors: [{ name: 'CounterSlate', url: 'https://counterslate.in' }],
+  authors: [{ name: 'CounterSlate', url: 'https://www.counterslate.in' }],
   creator: 'CounterSlate',
   publisher: 'CounterSlate',
   category: 'business',
@@ -51,7 +51,7 @@ export const metadata: Metadata = {
     title: 'CounterSlate — Orders, Stock & Khata for Indian Building-Material Counters',
     description:
       '15-sec Hinglish WhatsApp orders, 2-copy A4 delivery challans, shade/batch stock lock, Dual-Book Khata, evening galla closing & Tally Prime XML v2.',
-    url: 'https://counterslate.in',
+    url: 'https://www.counterslate.in',
     siteName: 'CounterSlate',
     locale: 'en_IN',
     type: 'website',

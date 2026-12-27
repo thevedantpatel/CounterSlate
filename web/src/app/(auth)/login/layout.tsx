@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   description:
     'Open your CounterSlate distribution counter in 30 seconds. 14-day free trial for Indian tiles, plywood, sanitaryware, hardware & building-material wholesalers.',
   alternates: {
-    canonical: '/login',
+    canonical: 'https://www.counterslate.in/login',
   },
 };
 

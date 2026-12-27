@@ -19,7 +19,7 @@ export default function robots(): MetadataRoute.Robots {
         ],
       },
     ],
-    sitemap: 'https://counterslate.in/sitemap.xml',
-    host: 'https://counterslate.in',
+    sitemap: 'https://www.counterslate.in/sitemap.xml',
+    host: 'https://www.counterslate.in',
   };
 }
