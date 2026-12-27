@@ -39,9 +39,9 @@ export function useStaff(): StaffContextValue {
 
 const PAGE_META: Record<string, { title: string; shortTitle: string; subtitle: string }> = {
   '/orders': {
-    title: 'WhatsApp Inbox',
-    shortTitle: 'Inbox',
-    subtitle: 'Incoming orders ready for quick approval',
+    title: 'Counter',
+    shortTitle: 'Counter',
+    subtitle: 'Incoming orders, drafts & dispatches ready for quick approval',
   },
   '/new-order': {
     title: 'New Order',
@@ -548,39 +548,6 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                     <span
                       className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
                         pricingEnabled ? 'translate-x-6' : 'translate-x-1'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                <div className="flex min-h-[56px] items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-slate-50/70 px-4 py-3">
-                  <div className="min-w-0">
-                    <p className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                      <ShieldAlert
-                        className={`h-4 w-4 shrink-0 ${
-                          client.einvoice_required ? 'text-amber-600' : 'text-emerald-600'
-                        }`}
-                      />
-                      Turnover &gt; ₹5 Crore
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-slate-500">
-                      {client.einvoice_required
-                        ? 'ON — B2B GSTIN orders locked to DC Only'
-                        : 'OFF — DC + GST Invoice enabled'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={client.einvoice_required}
-                    onClick={toggleEinvoiceRequired}
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                      client.einvoice_required ? 'bg-amber-500' : 'bg-slate-300'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
-                        client.einvoice_required ? 'translate-x-6' : 'translate-x-1'
                       }`}
                     />
                   </button>

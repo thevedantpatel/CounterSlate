@@ -6,7 +6,7 @@ export type SupportedLang = 'en' | 'hi' | 'mr' | 'gu';
 
 const DICTS: Record<SupportedLang, Record<string, string>> = {
   en: {
-    inbox: 'Inbox',
+    inbox: 'Counter',
     new_order: 'New Order',
     money: 'Money & Galla',
     stock: 'Stock',
@@ -18,7 +18,7 @@ const DICTS: Record<SupportedLang, Record<string, string>> = {
     stock_breakage: 'Stock & Breakage',
   },
   hi: {
-    inbox: 'इनबॉक्स',
+    inbox: 'काउंटर',
     new_order: 'नया ऑर्डर',
     money: 'पैसे और गल्ला',
     stock: 'स्टॉक',
@@ -30,7 +30,7 @@ const DICTS: Record<SupportedLang, Record<string, string>> = {
     stock_breakage: 'स्टॉक और टूट-फूट',
   },
   mr: {
-    inbox: 'इनबॉक्स',
+    inbox: 'काउंटर',
     new_order: 'नवीन ऑर्डर',
     money: 'पैसे आणि गल्ला',
     stock: 'स्टॉक',
@@ -42,7 +42,7 @@ const DICTS: Record<SupportedLang, Record<string, string>> = {
     stock_breakage: 'स्टॉक व नुकसान',
   },
   gu: {
-    inbox: 'ઇનબૉક્સ',
+    inbox: 'કાઉન્ટર',
     new_order: 'નવો ઓર્ડર',
     money: 'પૈસા અને ગલ્લો',
     stock: 'સ્ટોક',

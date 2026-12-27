@@ -61,7 +61,7 @@ export function MidnightSidebar({
     : [
     {
       href: '/orders',
-      label: t('inbox', 'WhatsApp Inbox'),
+      label: t('inbox', 'Counter'),
       icon: MessageSquare,
       badge:
         pendingDraftCount > 0 ? (

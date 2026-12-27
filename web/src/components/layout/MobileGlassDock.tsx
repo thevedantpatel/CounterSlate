@@ -74,7 +74,7 @@ export function MobileGlassDock({ pendingDraftCount, missingMrpCount, isGodown }
               </span>
             )}
           </div>
-          <span>{t('inbox', 'Inbox')}</span>
+          <span>{t('inbox', 'Counter')}</span>
         </Link>
 
         <Link

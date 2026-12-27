@@ -5,13 +5,13 @@ import { getSupabaseAdmin } from '../lib/supabase';
 import {
   calculateLinePricing,
   calculateCommissionAmount,
-  checkEInvoiceGuard,
   PricingRule,
 } from '../services/pricingEngine';
 import { generateDocumentPdfBuffer } from '../services/pdfGenerator';
 import { sendStaffWhatsAppLink } from './whatsapp';
 import { isMissingSchemaError } from '../lib/dbErrors';
 import { checkGstPeriodLock } from '../lib/gstLock';
+import { resolveGstStateCode } from '../services/einvoiceJson';
 import crypto from 'crypto';
 
 export const ordersRouter = Router();
@@ -201,20 +201,11 @@ ordersRouter.post('/', requireStaffAuth, async (req: AuthedRequest, res: Respons
     return;
   }
 
-  // Over-5 Cr E-Invoice Safeguard
-  const guard = checkEInvoiceGuard({
-    einvoiceRequired: Boolean(client.einvoice_required),
-    docType: body.doc_type,
-    partyGstin: party.gstin,
-  });
-  if (!guard.allowed) {
-    res.status(422).json({ error: guard.reason, code: 'E_INVOICE_BLOCK' });
-    return;
-  }
-
+  // Auto-detect intra-state (CGST+SGST) vs inter-state (IGST) from GSTIN/state codes
+  const sellerStateCode = resolveGstStateCode(client.gstin, client.state, '');
+  const buyerStateCode = resolveGstStateCode(party.gstin, party.state, '');
   const isInterstate =
-    Boolean(party.state && client.state) &&
-    party.state.trim().toLowerCase() !== client.state.trim().toLowerCase();
+    Boolean(sellerStateCode && buyerStateCode) && sellerStateCode !== buyerStateCode;
 
   const itemMap = new Map((catalogItems || []).map((c) => [c.id, c]));
   const computedLines = [];

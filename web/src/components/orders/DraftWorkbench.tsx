@@ -6,7 +6,6 @@ import {
   Sparkles,
   Plus,
   Lock,
-  ShieldAlert,
   MessageSquare,
   Brain,
   Trash2,
@@ -81,10 +80,8 @@ export function DraftWorkbench({
   const selectedParty = parties.find((p) => p.id === selectedPartyId) || null;
   const pricingEnabled = client.template_settings?.pricing_enabled !== false;
   const showPricesOnDc = pricingEnabled && client.template_settings?.show_prices_on_dc !== false;
-  const einvoiceLocked = Boolean(
-    client.einvoice_required && selectedParty?.gstin && selectedParty.gstin.trim().length > 0
-  );
-  const dcOnlyLocked = !pricingEnabled || einvoiceLocked;
+  const einvoiceLocked = false;
+  const dcOnlyLocked = !pricingEnabled;
   const effectiveMode: 'challan' | 'invoice' | 'both' = dcOnlyLocked ? 'challan' : issueMode;
 
   useEffect(() => {
@@ -709,14 +706,6 @@ export function DraftWorkbench({
                   {approveLabel}
                 </button>
               </div>
-
-              {einvoiceLocked && pricingEnabled && (
-                <p className="mt-2.5 flex items-center gap-1.5 text-[11px] font-medium text-amber-800">
-                  <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />
-                  Turnover &gt; ₹5 Cr active &amp; buyer has GSTIN — locked to DC Only so Tally
-                  raises IRN invoice.
-                </p>
-              )}
             </div>
           </div>
 

@@ -48,7 +48,7 @@ function getCurrentFyLabel(): string {
 }
 
 export default function SettingsTemplatePage() {
-  const { client, refreshProfile, toggleEinvoiceRequired, togglePricingEnabled } = useStaff();
+  const { client, refreshProfile, togglePricingEnabled } = useStaff();
   const { showToast } = useToast();
 
   const [businessName, setBusinessName] = useState(client.business_name);
@@ -258,34 +258,6 @@ export default function SettingsTemplatePage() {
               <span
                 className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
                   settings.pricing_enabled ? 'translate-x-6' : 'translate-x-1'
-                }`}
-              />
-            </button>
-          </div>
-
-          <div className="flex items-start justify-between gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5 transition hover:border-[#E6B8A2]">
-            <div>
-              <p className="text-xs font-bold text-slate-900">
-                Turnover &gt; ₹5 Crore (B2B e-Invoice Guard)
-              </p>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
-                {client.einvoice_required
-                  ? 'ON — Automatically locks GST-registered B2B orders to Delivery Challan Only (prevents non-IRN invoice fines).'
-                  : 'OFF — Both A5 Delivery Challans and GST Tax Invoices are enabled (<₹5 Cr turnover).'}
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={client.einvoice_required}
-              onClick={toggleEinvoiceRequired}
-              className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition ${
-                client.einvoice_required ? 'bg-amber-500' : 'bg-slate-300'
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                  client.einvoice_required ? 'translate-x-6' : 'translate-x-1'
                 }`}
               />
             </button>

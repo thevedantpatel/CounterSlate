@@ -8,8 +8,6 @@ import {
   Sparkles,
   FileUp,
   CheckCircle2,
-  ShieldCheck,
-  ShieldAlert,
 } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabase';
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
@@ -58,7 +56,6 @@ export function UnifiedAuthCard({
   const [shopName, setShopName] = useState('');
   const [ownerName, setOwnerName] = useState('');
   const [selectedVerticals, setSelectedVerticals] = useState<string[]>(['tiles', 'plywood']);
-  const [einvoiceRequired, setEinvoiceRequired] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -253,7 +250,7 @@ export function UnifiedAuthCard({
           business_name: shopName.trim(),
           staff_name: ownerName.trim() || 'Owner',
           phone_number: digits,
-          einvoice_required: einvoiceRequired,
+          einvoice_required: false,
           verticals: selectedVerticals,
         }),
       });
@@ -556,50 +553,6 @@ export function UnifiedAuthCard({
                   </button>
                 );
               })}
-            </div>
-          </div>
-
-          {/* Annual Turnover Guard 2-Card Selector */}
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-              Annual Turnover Guard (E-Invoice Rule)
-            </label>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setEinvoiceRequired(false)}
-                className={`rounded-2xl border p-3 text-left transition ${
-                  !einvoiceRequired
-                    ? 'border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-500/20'
-                    : 'border-slate-200 bg-white hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                  <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                  Under ₹5 Crore
-                </div>
-                <p className="mt-1 text-[11px] leading-snug text-slate-500">
-                  Direct GST Bills + Challans + Both
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setEinvoiceRequired(true)}
-                className={`rounded-2xl border p-3 text-left transition ${
-                  einvoiceRequired
-                    ? 'border-amber-500 bg-amber-50/70 ring-2 ring-amber-500/20'
-                    : 'border-slate-200 bg-white hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                  <ShieldAlert className="h-4 w-4 text-amber-600" />
-                  Above ₹5 Crore
-                </div>
-                <p className="mt-1 text-[11px] leading-snug text-slate-500">
-                  B2B Challan-Only (raise IRN in Tally)
-                </p>
-              </button>
             </div>
           </div>
 

@@ -8,7 +8,6 @@ import {
   Minus,
   ArrowRight,
   Lock,
-  ShieldAlert,
   AlertTriangle,
   ChevronUp,
   X,
@@ -19,6 +18,7 @@ import { readFastCache, writeFastCache } from '@/lib/fastCache';
 import {
   getPartyCommissionRulesMap,
   previewLinePricing,
+  resolveGstStateCode,
   resolveLineCommissionPct,
 } from '@/lib/pricing';
 import { formatINR } from '@/lib/format';
@@ -143,10 +143,18 @@ export default function NewOrderPage() {
     [parties, partyId]
   );
 
-  const einvoiceLocked = Boolean(
-    client.einvoice_required && selectedParty?.gstin && selectedParty.gstin.trim().length > 0
+  const sellerStateCode = useMemo(
+    () => resolveGstStateCode(client.gstin, client.state, ''),
+    [client.gstin, client.state]
   );
-  const dcOnlyLocked = !pricingEnabled || einvoiceLocked;
+  const buyerStateCode = useMemo(
+    () => resolveGstStateCode(selectedParty?.gstin, selectedParty?.state, ''),
+    [selectedParty?.gstin, selectedParty?.state]
+  );
+  const isInterstate = Boolean(
+    sellerStateCode && buyerStateCode && sellerStateCode !== buyerStateCode
+  );
+  const dcOnlyLocked = !pricingEnabled;
   const effectiveMode: 'challan' | 'invoice' | 'both' = dcOnlyLocked ? 'challan' : issueMode;
 
   const availableCategories = useMemo(
@@ -211,7 +219,7 @@ export default function NewOrderPage() {
         party_rules: rules,
         manual_unit_rate: ovRate && ovRate.trim() !== '' ? Number(ovRate) : null,
         manual_discount_pct: ovDisc && ovDisc.trim() !== '' ? Number(ovDisc) : null,
-        is_interstate: false,
+        is_interstate: isInterstate,
         tax_inclusive: taxInclusive,
       });
       grandTotal += calc.lineTotal;
@@ -253,7 +261,7 @@ export default function NewOrderPage() {
       commPct,
       commAmount,
     };
-  }, [cart, items, selectedParty, rules, partyCommissions, selectedCommRules, taxInclusive, lineRateOverrides, lineDiscOverrides, freight, hamali, cutting, autoRoundOff]);
+  }, [cart, items, selectedParty, rules, partyCommissions, selectedCommRules, taxInclusive, lineRateOverrides, lineDiscOverrides, freight, hamali, cutting, autoRoundOff, isInterstate]);
 
   const updateCart = (itemId: string, delta: number) => {
     setCart((prev) => {
@@ -834,7 +842,7 @@ export default function NewOrderPage() {
                     <span>{formatINR(cartSummary.totalTaxable, true)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>CGST + SGST</span>
+                    <span>{isInterstate ? 'IGST (Inter-state)' : 'CGST + SGST'}</span>
                     <span>{formatINR(cartSummary.totalTax, true)}</span>
                   </div>
                   <div className="flex justify-between border-t border-white/10 pt-1 text-base font-extrabold text-white">
@@ -853,11 +861,6 @@ export default function NewOrderPage() {
               <p className="tabular-nums mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300">
                 <Lock className="h-3 w-3" /> Hidden referral commission:{' '}
                 {formatINR(cartSummary.commAmount)} (off-bill)
-              </p>
-            )}
-            {pricingEnabled && einvoiceLocked && (
-              <p className="mt-1.5 flex items-center gap-1 text-[11px] text-amber-300">
-                <ShieldAlert className="h-3.5 w-3.5" /> &gt;₹5 Cr B2B lock active (DC Only)
               </p>
             )}
 
@@ -906,7 +909,7 @@ export default function NewOrderPage() {
                     DC Only
                   </option>
                   <option value="invoice" disabled={dcOnlyLocked} className="text-slate-900">
-                    GST Bill Only {einvoiceLocked ? '(Blocked >₹5Cr)' : ''}
+                    GST Bill Only
                   </option>
                   <option value="both" disabled={dcOnlyLocked} className="text-slate-900">
                     Both (DC + GST Bill)
@@ -1057,7 +1060,7 @@ export default function NewOrderPage() {
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span>CGST + SGST</span>
+                    <span>{isInterstate ? 'IGST (Inter-state)' : 'CGST + SGST'}</span>
                     <span className="font-medium text-slate-800">
                       {formatINR(cartSummary.totalTax, true)}
                     </span>
@@ -1088,11 +1091,6 @@ export default function NewOrderPage() {
             {pricingEnabled && cartSummary.commAmount > 0 && (
               <p className="tabular-nums mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-amber-700">
                 <Lock className="h-3 w-3" /> Off-bill commission: {formatINR(cartSummary.commAmount)}
-              </p>
-            )}
-            {pricingEnabled && einvoiceLocked && (
-              <p className="mt-1 flex items-center gap-1 text-[11px] text-amber-700">
-                <ShieldAlert className="h-3.5 w-3.5" /> &gt;₹5 Cr B2B lock active (DC Only)
               </p>
             )}
           </div>
@@ -1139,7 +1137,7 @@ export default function NewOrderPage() {
               >
                 <option value="challan">DC Only (A5)</option>
                 <option value="invoice" disabled={dcOnlyLocked}>
-                  GST Bill Only {einvoiceLocked ? '(Blocked >₹5Cr)' : ''}
+                  GST Bill Only
                 </option>
                 <option value="both" disabled={dcOnlyLocked}>
                   Both (DC + GST Bill)

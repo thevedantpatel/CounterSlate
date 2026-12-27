@@ -4,6 +4,65 @@ function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+const STATE_CODES: Record<string, string> = {
+  'jammu and kashmir': '01',
+  'himachal pradesh': '02',
+  punjab: '03',
+  chandigarh: '04',
+  uttarakhand: '05',
+  haryana: '06',
+  delhi: '07',
+  rajasthan: '08',
+  'uttar pradesh': '09',
+  bihar: '10',
+  sikkim: '11',
+  'arunachal pradesh': '12',
+  nagaland: '13',
+  manipur: '14',
+  mizoram: '15',
+  tripura: '16',
+  meghalaya: '17',
+  assam: '18',
+  'west bengal': '19',
+  jharkhand: '20',
+  odisha: '21',
+  chhattisgarh: '22',
+  'madhya pradesh': '23',
+  gujarat: '24',
+  'dadra and nagar haveli': '26',
+  'daman and diu': '26',
+  maharashtra: '27',
+  karnataka: '29',
+  goa: '30',
+  lakshadweep: '31',
+  kerala: '32',
+  'tamil nadu': '33',
+  puducherry: '34',
+  'andaman and nicobar islands': '35',
+  telangana: '36',
+  'andhra pradesh': '37',
+  ladakh: '38',
+};
+
+export function resolveGstStateCode(
+  gstin?: string | null,
+  stateName?: string | null,
+  fallback = '27'
+): string {
+  const cleanGstin = String(gstin || '').trim().toUpperCase();
+  if (/^\d{2}/.test(cleanGstin)) {
+    const code = Number(cleanGstin.slice(0, 2));
+    if (code >= 1 && code <= 38) {
+      return String(code).padStart(2, '0');
+    }
+  }
+  const cleanState = String(stateName || '').trim().toLowerCase();
+  if (cleanState && STATE_CODES[cleanState]) {
+    return STATE_CODES[cleanState];
+  }
+  return fallback;
+}
+
 export function previewLinePricing(params: {
   item_id: string;
   brand?: string | null;

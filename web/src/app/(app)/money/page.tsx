@@ -57,8 +57,30 @@ const EXPENSE_CATEGORIES = [
 ];
 
 export default function MoneyPage() {
-  const { staff } = useStaff();
+  const { staff, client, refreshProfile } = useStaff();
   const { showToast } = useToast();
+
+  const customExpenseCategories = useMemo(() => {
+    const raw = (
+      client.template_settings as { custom_expense_categories?: unknown } | null | undefined
+    )?.custom_expense_categories;
+    if (!Array.isArray(raw)) return [] as string[];
+    return raw
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter((item) => item.length > 0);
+  }, [client.template_settings]);
+
+  const expenseCategories = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: string[] = [];
+    for (const c of [...EXPENSE_CATEGORIES, ...customExpenseCategories]) {
+      const key = c.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      merged.push(c.trim());
+    }
+    return merged;
+  }, [customExpenseCategories]);
 
   const [book, setBook] = useState<BookFilter>('combined');
   const [subTab, setSubTab] = useState<SubTab>('activity');
@@ -89,6 +111,9 @@ export default function MoneyPage() {
   const [outKind, setOutKind] = useState<'expense' | 'payment'>('expense');
   const [outPartyId, setOutPartyId] = useState('');
   const [outCategory, setOutCategory] = useState(EXPENSE_CATEGORIES[0]);
+  const [newCategoryOpen, setNewCategoryOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
   const [outMode, setOutMode] = useState<PaymentMode>('cash');
   const [outBook, setOutBook] = useState<'gst' | 'memo'>('memo');
   const [outAccountId, setOutAccountId] = useState('');
@@ -225,7 +250,9 @@ export default function MoneyPage() {
   const openMoneyOut = (kind: 'expense' | 'payment' = 'expense') => {
     setOutKind(kind);
     setOutPartyId('');
-    setOutCategory(EXPENSE_CATEGORIES[0]);
+    setOutCategory(expenseCategories[0] || EXPENSE_CATEGORIES[0]);
+    setNewCategoryOpen(false);
+    setNewCategoryName('');
     setOutMode('cash');
     setOutBook(kind === 'expense' ? 'memo' : 'gst');
     setOutAccountId(cashAccount?.id || '');
@@ -233,6 +260,45 @@ export default function MoneyPage() {
     setOutRef('');
     setOutNote('');
     setModal('money_out');
+  };
+
+  const handleSaveCustomCategory = async () => {
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) {
+      showToast('Enter a category name', 'warning');
+      return;
+    }
+    const existingMatch = expenseCategories.find(
+      (c) => c.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (existingMatch) {
+      setOutCategory(existingMatch);
+      setNewCategoryName('');
+      setNewCategoryOpen(false);
+      showToast(`Selected existing category "${existingMatch}"`, 'success');
+      return;
+    }
+    if (customExpenseCategories.length >= 50) {
+      showToast('Maximum 50 custom categories reached', 'warning');
+      return;
+    }
+    setSavingCategory(true);
+    try {
+      const nextCustomList = [...customExpenseCategories, trimmed];
+      await apiFetch('/settings/template', {
+        method: 'PUT',
+        body: JSON.stringify({ custom_expense_categories: nextCustomList }),
+      });
+      await refreshProfile();
+      setOutCategory(trimmed);
+      setNewCategoryName('');
+      setNewCategoryOpen(false);
+      showToast(`Added expense category "${trimmed}"`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not save category', 'error');
+    } finally {
+      setSavingCategory(false);
+    }
   };
 
   const openContra = () => {
@@ -1274,19 +1340,59 @@ export default function MoneyPage() {
               </button>
             </div>
             {outKind === 'expense' ? (
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#5C6470]">Category</label>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-medium text-[#5C6470]">Category</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewCategoryOpen((prev) => !prev);
+                      setNewCategoryName('');
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#C85A32] hover:underline"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {newCategoryOpen ? 'Cancel' : 'Add Category'}
+                  </button>
+                </div>
                 <select
                   value={outCategory}
                   onChange={(e) => setOutCategory(e.target.value)}
                   className="w-full rounded-xl border border-[#E7E4DC] bg-white px-3 py-2.5 text-base sm:text-sm"
                 >
-                  {EXPENSE_CATEGORIES.map((c) => (
+                  {expenseCategories.map((c) => (
                     <option key={c} value={c}>
                       {c}
                     </option>
                   ))}
                 </select>
+                {newCategoryOpen && (
+                  <div className="flex items-center gap-2 rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] p-2">
+                    <input
+                      type="text"
+                      value={newCategoryName}
+                      onChange={(e) => setNewCategoryName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveCustomCategory();
+                        }
+                      }}
+                      placeholder="e.g. Diesel / Generator, Packing..."
+                      maxLength={60}
+                      autoFocus
+                      className="min-w-0 flex-1 rounded-lg border border-[#E7E4DC] bg-white px-2.5 py-1.5 text-sm focus:border-[#C85A32] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingCategory || !newCategoryName.trim()}
+                      onClick={handleSaveCustomCategory}
+                      className="shrink-0 rounded-lg bg-[#C85A32] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#B24D28] disabled:opacity-50"
+                    >
+                      {savingCategory ? 'Saving...' : 'Save'}
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <div>

@@ -15,6 +15,7 @@ import { getSupabaseBrowser } from '@/lib/supabase';
 import { apiFetch, apiDownloadFile } from '@/lib/api';
 import { readFastCache, writeFastCache } from '@/lib/fastCache';
 import { formatINR } from '@/lib/format';
+import { resolveGstStateCode } from '@/lib/pricing';
 import { useStaff } from '@/components/AuthGate';
 import { useToast } from '@/components/ui/ToastContext';
 import { ReturnItemsModal } from '@/components/modals/ReturnItemsModal';
@@ -452,28 +453,36 @@ export default function OrderHistoryPage() {
                         <Download className="h-3.5 w-3.5" />
                       </button>
 
-                      {doc.doc_type !== 'return' && Number(doc.total_amount || 0) >= 50000 && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await apiDownloadFile(
-                                `/ops/exports/eway-bill/${doc.id}`,
-                                `eway-${(doc.doc_number || 'doc').replace(/[^a-z0-9]/gi, '-')}.json`
-                              );
-                              showToast('Govt E-Way Bill JSON v1.03 downloaded', 'success');
-                            } catch (err) {
-                              showToast(err instanceof Error ? err.message : 'E-Way JSON failed', 'error');
-                            }
-                          }}
-                          className="inline-flex h-8 items-center rounded-lg border border-[#E7E4DC] bg-[#FAF9F6] px-2 text-[11px] font-semibold text-[#111827] hover:bg-slate-100"
-                          title="Download Govt E-Way Bill JSON v1.03 (≥ ₹50,000)"
-                        >
-                          E-Way
-                        </button>
-                      )}
+                      {(() => {
+                        if (doc.doc_type === 'return') return null;
+                        const isIgst = Number(doc.total_igst || 0) > 0;
+                        const sellerCode = resolveGstStateCode(client.gstin, client.state, '');
+                        const oneLakhStates = new Set(['27', '07', '33', '10', '03', '20', '22', '08', '23']);
+                        const ewayLimit = isIgst ? 50000 : oneLakhStates.has(sellerCode) ? 100000 : 50000;
+                        if (Number(doc.total_amount || 0) < ewayLimit) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await apiDownloadFile(
+                                  `/ops/exports/eway-bill/${doc.id}`,
+                                  `eway-${(doc.doc_number || 'doc').replace(/[^a-z0-9]/gi, '-')}.json`
+                                );
+                                showToast('Govt E-Way Bill JSON v1.03 downloaded', 'success');
+                              } catch (err) {
+                                showToast(err instanceof Error ? err.message : 'E-Way JSON failed', 'error');
+                              }
+                            }}
+                            className="inline-flex h-8 items-center rounded-lg border border-[#E7E4DC] bg-[#FAF9F6] px-2 text-[11px] font-semibold text-[#111827] hover:bg-slate-100"
+                            title={`Download Govt E-Way Bill JSON v1.03 (≥ ₹${ewayLimit.toLocaleString('en-IN')})`}
+                          >
+                            E-Way
+                          </button>
+                        );
+                      })()}
 
-                      {doc.doc_type === 'invoice' && client.einvoice_required && (
+                      {doc.doc_type === 'invoice' && Boolean((doc.parties as { gstin?: string | null } | null)?.gstin) && (
                         <button
                           type="button"
                           onClick={async () => {

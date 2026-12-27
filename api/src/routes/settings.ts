@@ -33,6 +33,7 @@ export interface TemplateSettings {
   inv_prefix?: string;
   ret_prefix?: string;
   gst_lock_until?: string | null;
+  custom_expense_categories?: string[];
 }
 
 export const DEFAULT_TEMPLATE_SETTINGS: Required<TemplateSettings> = {
@@ -58,6 +59,7 @@ export const DEFAULT_TEMPLATE_SETTINGS: Required<TemplateSettings> = {
   inv_prefix: 'INV',
   ret_prefix: 'RET',
   gst_lock_until: null,
+  custom_expense_categories: [],
 };
 
 function sanitizePrefix(val: string | undefined, fallback: string): string {
@@ -91,6 +93,7 @@ const updateTemplateSchema = z.object({
   inv_prefix: z.string().max(8).optional(),
   ret_prefix: z.string().max(8).optional(),
   gst_lock_until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  custom_expense_categories: z.array(z.string().trim().min(1).max(60)).max(50).optional(),
   next_dc_number: z.number().int().min(1).max(999999).optional(),
   next_inv_number: z.number().int().min(1).max(999999).optional(),
   next_ret_number: z.number().int().min(1).max(999999).optional(),
