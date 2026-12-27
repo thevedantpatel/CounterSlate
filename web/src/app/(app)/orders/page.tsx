@@ -218,10 +218,16 @@ export default function OrdersPage() {
             Money &amp; Galla
           </Link>
           <Link
+            href="/history?tab=quotes&new=1"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#F0D2C5] bg-[#FBF1EC] px-3.5 py-2 text-xs font-bold text-[#C85A32] transition hover:bg-[#F6E4DC]"
+          >
+            + New Quote
+          </Link>
+          <Link
             href="/history"
             className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition hover:border-[#C85A32]/40 hover:bg-[#FBF1EC]"
           >
-            Quotes &amp; E-Way
+            History &amp; E-Way
           </Link>
           <Link
             href="/parties"

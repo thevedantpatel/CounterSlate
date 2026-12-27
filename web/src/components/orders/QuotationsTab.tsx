@@ -9,7 +9,13 @@ import { useStaff } from '@/components/AuthGate';
 import { useToast } from '@/components/ui/ToastContext';
 import { ClientItem, Party, QuotationRow } from '@/lib/types';
 
-export function QuotationsTab({ onConverted }: { onConverted?: () => void }) {
+export function QuotationsTab({
+  onConverted,
+  autoOpen = false,
+}: {
+  onConverted?: () => void;
+  autoOpen?: boolean;
+}) {
   const { staff } = useStaff();
   const { showToast } = useToast();
 
@@ -18,9 +24,13 @@ export function QuotationsTab({ onConverted }: { onConverted?: () => void }) {
   const [quotes, setQuotes] = useState<QuotationRow[]>([]);
   const [parties, setParties] = useState<Party[]>([]);
   const [items, setItems] = useState<ClientItem[]>([]);
-  const [modalOpen, setModalOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(autoOpen);
   const [saving, setSaving] = useState(false);
   const [convertingId, setConvertingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (autoOpen) setModalOpen(true);
+  }, [autoOpen]);
 
   const [partyId, setPartyId] = useState('');
   const [siteName, setSiteName] = useState('');

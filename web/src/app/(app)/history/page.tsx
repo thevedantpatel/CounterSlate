@@ -39,10 +39,23 @@ export default function OrderHistoryPage() {
   const [query, setQuery] = useState('');
   const [dateRange, setDateRange] = useState<DateRange>('all');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [autoOpenQuote, setAutoOpenQuote] = useState(false);
   const [busyDocId, setBusyDocId] = useState<string | null>(null);
   const [returnDocId, setReturnDocId] = useState<string | null>(null);
   const [selectedDcIds, setSelectedDcIds] = useState<string[]>([]);
   const [clubModalOpen, setClubModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const tab = sp.get('tab');
+    if (tab === 'quotes' || tab === 'quotations') {
+      setTypeFilter('quotes');
+      if (sp.get('new') === '1') setAutoOpenQuote(true);
+    } else if (tab === 'sales_orders') {
+      setTypeFilter('sales_orders');
+    }
+  }, []);
 
   const loadHistory = useCallback(async () => {
     const supabase = getSupabaseBrowser();
@@ -331,7 +344,7 @@ export default function OrderHistoryPage() {
       )}
 
       {typeFilter === 'quotes' ? (
-        <QuotationsTab onConverted={loadHistory} />
+        <QuotationsTab onConverted={loadHistory} autoOpen={autoOpenQuote} />
       ) : typeFilter === 'sales_orders' ? (
         <SalesOrdersTab />
       ) : (

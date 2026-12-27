@@ -27,8 +27,9 @@ interface CommandPaletteProps {
 
 const FEATURE_SHORTCUTS = [
   { label: 'New Direct Bill / DC', keywords: 'new order bill gst challan invoice', path: '/new-order', icon: PlusCircle },
+  { label: 'Instant Quotation Builder', keywords: 'quotation quote estimate proposal', path: '/history?tab=quotes&new=1', icon: History },
   { label: 'Money, Galla & Expenses', keywords: 'money cash galla upi bank expense due receipt', path: '/money', icon: Wallet },
-  { label: 'Order History, Quotations & E-Way', keywords: 'history quotation sales order eway einvoice lr', path: '/history', icon: History },
+  { label: 'Order History, Sales Orders & E-Way', keywords: 'history sales order eway einvoice lr', path: '/history', icon: History },
   { label: 'Parties, Architects & CRM', keywords: 'parties customer dealer architect carpenter commission', path: '/parties', icon: Users },
   { label: 'Stock, Godowns & Purchase Bills', keywords: 'stock batch shade godown purchase mrp dead stock', path: '/stock', icon: Boxes },
   { label: 'Returns & Breakage Claims', keywords: 'returns damage breakage claim credit note', path: '/returns', icon: RotateCcw },
