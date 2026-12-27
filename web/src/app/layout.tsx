@@ -5,16 +5,62 @@ import './globals.css';
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://counterslate.in'),
-  title: 'CounterSlate — Orders, Stock & Accounts for Indian Distributors',
+  title: {
+    default: 'CounterSlate — Billing, Stock & Khata Software for Indian Building-Material Distributors',
+    template: '%s | CounterSlate',
+  },
   description:
-    'Clean counter billing, WhatsApp AI orders, shade/batch stock locking, 2-copy A4 delivery challans, Tally GST invoices & exports.',
+    'Turn Hinglish WhatsApp orders into 2-copy A4 delivery challans & GST invoices in 15 seconds. Shade/batch stock lock, Dual-Book Khata, evening galla closing, E-Way Bill JSON & Tally Prime XML v2 for tiles, plywood, sanitary & hardware counters.',
+  applicationName: 'CounterSlate',
+  keywords: [
+    'CounterSlate',
+    'building material billing software India',
+    'tiles distributor billing software',
+    'plywood laminate stock software',
+    'hardware wholesale billing app',
+    'sanitaryware distributor ERP',
+    'delivery challan to GST invoice software',
+    '2 copy A4 delivery challan software',
+    'WhatsApp order billing software India',
+    'dual book khata software',
+    'galla cash closing app',
+    'Tally Prime XML export billing software',
+    'free E-Way bill JSON generator',
+    'NIC E-Invoice JSON software India',
+    'Indian wholesale distribution software',
+  ],
+  authors: [{ name: 'CounterSlate', url: 'https://counterslate.in' }],
+  creator: 'CounterSlate',
+  publisher: 'CounterSlate',
+  category: 'business',
+  alternates: {
+    canonical: '/',
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      'max-video-preview': -1,
+      'max-image-preview': 'large',
+      'max-snippet': -1,
+    },
+  },
   openGraph: {
-    title: 'CounterSlate — Orders, Stock & Accounts',
+    title: 'CounterSlate — Orders, Stock & Khata for Indian Building-Material Counters',
     description:
-      'Clean counter billing, WhatsApp AI orders, shade/batch stock locking, 2-copy A4 delivery challans & Tally GST exports.',
+      '15-sec Hinglish WhatsApp orders, 2-copy A4 delivery challans, shade/batch stock lock, Dual-Book Khata, evening galla closing & Tally Prime XML v2.',
     url: 'https://counterslate.in',
     siteName: 'CounterSlate',
+    locale: 'en_IN',
     type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'CounterSlate — Orders, Stock & Khata for Indian Distributors',
+    description:
+      '15-sec WhatsApp orders, 2-copy A4 challans, shade/batch stock lock, Dual-Book Khata & Tally Prime XML v2.',
   },
   appleWebApp: {
     capable: true,
@@ -34,8 +80,6 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: 'cover',
   themeColor: '#111827',
 };

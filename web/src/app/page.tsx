@@ -5,12 +5,98 @@ import { LandingNavbar } from '@/components/landing/LandingNavbar';
 import { CounterDayWalkthrough } from '@/components/landing/CounterDayWalkthrough';
 import { PricingSection } from '@/components/landing/PricingSection';
 import { FaqSection } from '@/components/landing/FaqSection';
+import { FAQS } from '@/components/landing/faqData';
 import { CounterSlateLogo } from '@/components/ui/CounterSlateLogo';
 
 export const metadata: Metadata = {
-  title: 'CounterSlate — Built for Real Indian Building-Material Counters',
+  title: 'CounterSlate — Billing, Stock & Khata Software for Indian Building-Material Counters',
   description:
-    'Turn Hinglish WhatsApp orders into 2-copy A4 challans in 15 seconds. Dual-Book Khata with zero double-counting, evening galla closing, Godown Boy privacy lock & Tally Prime XML v2.',
+    'Turn Hinglish WhatsApp orders into 2-copy A4 delivery challans & GST bills in 15 seconds. Dual-Book Khata with zero double-counting, evening galla closing, Godown Boy privacy lock, free E-Way Bill JSON & Tally Prime XML v2.',
+  alternates: {
+    canonical: 'https://counterslate.in',
+  },
+};
+
+const STRUCTURED_DATA = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'Organization',
+      '@id': 'https://counterslate.in/#organization',
+      name: 'CounterSlate',
+      url: 'https://counterslate.in',
+      logo: {
+        '@type': 'ImageObject',
+        url: 'https://counterslate.in/icon-512.png',
+        width: 512,
+        height: 512,
+      },
+      areaServed: {
+        '@type': 'Country',
+        name: 'India',
+      },
+    },
+    {
+      '@type': 'WebSite',
+      '@id': 'https://counterslate.in/#website',
+      url: 'https://counterslate.in',
+      name: 'CounterSlate',
+      inLanguage: 'en-IN',
+      publisher: { '@id': 'https://counterslate.in/#organization' },
+    },
+    {
+      '@type': 'SoftwareApplication',
+      '@id': 'https://counterslate.in/#software',
+      name: 'CounterSlate',
+      applicationCategory: 'BusinessApplication',
+      applicationSubCategory: 'Wholesale Distribution Billing, Inventory & Khata ERP',
+      operatingSystem: 'Web, Android, iOS, Windows, macOS',
+      url: 'https://counterslate.in',
+      inLanguage: ['en-IN', 'hi-IN', 'mr-IN', 'gu-IN'],
+      description:
+        'Counter billing, Hinglish WhatsApp AI orders, shade/batch stock locking, 2-copy A4 delivery challans, Dual-Book Khata, evening galla closing, E-Way Bill JSON & Tally Prime XML v2 for Indian building-material distributors.',
+      featureList: [
+        'Hinglish WhatsApp order parsing in 15 seconds',
+        '2-copy A4 tear-sheet Delivery Challans & GST Tax Invoices',
+        'Tile shade & laminate batch atomic stock locking',
+        'Dual-Book Khata (GST + Memo) with zero double-counting',
+        'Cash, UPI, Bank accounts & evening Galla closing',
+        'Godown Boy price-privacy mode',
+        'Free Govt E-Way Bill JSON v1.03 & NIC E-Invoice v1.1 JSON',
+        '1-click Tally Prime XML v2 & GSTR-1 export for CAs',
+      ],
+      offers: [
+        {
+          '@type': 'Offer',
+          name: 'Standard Counter (Yearly)',
+          price: '8999',
+          priceCurrency: 'INR',
+          url: 'https://counterslate.in/#pricing',
+          availability: 'https://schema.org/InStock',
+        },
+        {
+          '@type': 'Offer',
+          name: 'Pro Distribution (Yearly)',
+          price: '17999',
+          priceCurrency: 'INR',
+          url: 'https://counterslate.in/#pricing',
+          availability: 'https://schema.org/InStock',
+        },
+      ],
+    },
+    {
+      '@type': 'FAQPage',
+      '@id': 'https://counterslate.in/#faq-schema',
+      mainEntity: FAQS.map((item) => ({
+        '@type': 'Question',
+        name: item.q,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: item.a,
+        },
+      })),
+    },
+  ],
 };
 
 const LEDGER_ROWS = [
@@ -61,6 +147,10 @@ const LEDGER_ROWS = [
 export default function MarketingHomePage() {
   return (
     <div className="min-h-screen bg-[#FAF9F6] text-[#111827]">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(STRUCTURED_DATA) }}
+      />
       <LandingNavbar />
 
       <main>
