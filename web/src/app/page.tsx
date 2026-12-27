@@ -446,6 +446,27 @@ export default function MarketingHomePage() {
       </main>
 
       <footer className="border-t border-[#E7E4DC] bg-white py-10">
+        <div className="mx-auto max-w-6xl px-4 pb-8 sm:px-6">
+          <div className="rounded-2xl border border-[#E7E4DC] bg-[#FAF9F6] p-6 sm:p-7">
+            <p className="font-ledger text-[10px] font-semibold uppercase tracking-[0.18em] text-[#C85A32]">
+              GST Billing · Inventory Management · Khata &amp; Accounting Software
+            </p>
+            <h2 className="mt-2 text-base font-bold text-[#111827] sm:text-lg">
+              All-in-one billing, stock management &amp; wholesale CRM for Indian building-material distributors
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-[#5C6470] sm:text-sm">
+              CounterSlate replaces manual diaries, Excel sheets, and clunky desktop tools for{' '}
+              <strong className="font-semibold text-[#111827]">
+                tiles, ceramic, plywood, laminates, veneer, doors, pipes, sanitaryware, adhesives, and hardware wholesalers
+              </strong>
+              . Manage WhatsApp order intake, 2-copy A4 delivery challans, shade and batch godown stock,
+              GST &amp; IGST tax invoices, free Govt E-Way Bill &amp; E-Invoice JSON, dual-book khata
+              accounting, evening cash galla closing, party CRM, and 1-click Tally Prime XML v2 export
+              for your CA.
+            </p>
+          </div>
+        </div>
+
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 sm:flex-row sm:px-6">
           <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
             <CounterSlateLogo variant="full" theme="light" size={28} />
