@@ -634,11 +634,31 @@ export function UnifiedAuthCard({
             disabled={loading}
             onClick={async () => {
               if (onAuthenticated) await onAuthenticated();
-              else router.push('/orders');
+              router.push('/settings?tab=backup');
             }}
-            className="w-full rounded-xl border border-[#E7E4DC] bg-white py-2.5 text-xs font-semibold text-slate-600 transition hover:bg-[#FAF9F6] hover:text-[#111827]"
+            className="flex w-full items-start gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left transition hover:border-[#111827]"
           >
-            Skip — Start with Empty Shop
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-[#111827]">
+              <FileUp className="h-4 w-4" />
+            </div>
+            <div>
+              <p className="text-xs font-bold text-slate-900">Import from Tally, Miracle, Busy or Excel</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                Upload .xlsx, .csv, or Tally XML for Items &amp; Parties
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={async () => {
+              if (onAuthenticated) await onAuthenticated();
+              router.push('/orders');
+            }}
+            className="w-full rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] py-3 text-xs font-bold text-[#111827] transition hover:bg-slate-100"
+          >
+            Skip — Start with Empty Shop →
           </button>
         </div>
       )}
