@@ -172,6 +172,8 @@ function ReturnsLogContent() {
 
       <BreakageClaimsPanel />
 
+      <DebitNotesPanel />
+
       <ReturnItemsModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
@@ -179,6 +181,100 @@ function ReturnsLogContent() {
         initialDocId={preselectedDocId}
         onProcessed={loadData}
       />
+    </div>
+  );
+}
+
+function DebitNotesPanel() {
+  const [notes, setNotes] = useState<Array<{ id: string; dn_number: string; supplier_name: string; original_bill_no?: string | null; reason: string; amount: number; date: string }>>([]);
+  const [open, setOpen] = useState(false);
+  const [supName, setSupName] = useState('');
+  const [billNo, setBillNo] = useState('');
+  const [amount, setAmount] = useState('');
+  const [reason, setReason] = useState('Damaged / Returned to Supplier');
+  const [saving, setSaving] = useState(false);
+
+  const loadNotes = useCallback(async () => {
+    try {
+      const { apiFetch } = await import('@/lib/api');
+      const res = await apiFetch<{ ok: boolean; debitNotes: typeof notes }>('/ops/debit-notes');
+      setNotes(res.debitNotes || []);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadNotes();
+  }, [loadNotes]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supName.trim() || Number(amount) <= 0) return;
+    setSaving(true);
+    try {
+      const { apiFetch } = await import('@/lib/api');
+      await apiFetch('/ops/debit-notes', {
+        method: 'POST',
+        body: JSON.stringify({
+          supplier_name: supName.trim(),
+          original_bill_no: billNo.trim() || null,
+          amount: Number(amount),
+          reason: reason.trim() || 'Purchase Return',
+        }),
+      });
+      setSupName('');
+      setBillNo('');
+      setAmount('');
+      setOpen(false);
+      await loadNotes();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="rounded-3xl border border-slate-200/80 bg-white p-5 space-y-3 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">Purchase Returns (Debit Notes)</h3>
+          <p className="text-xs text-slate-500">Return goods to suppliers or log rate differences (reduces Supplier Payables).</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-[#111827] px-3.5 py-2 text-xs font-semibold text-white"
+        >
+          <Plus className="h-3.5 w-3.5" /> {open ? 'Close' : 'New Debit Note'}
+        </button>
+      </div>
+
+      {open && (
+        <form onSubmit={handleSave} className="grid grid-cols-1 gap-2 rounded-2xl border border-[#E7E4DC] bg-[#FAF9F6] p-3 sm:grid-cols-5">
+          <input required placeholder="Supplier Name *" value={supName} onChange={(e) => setSupName(e.target.value)} className="rounded-xl border border-[#E7E4DC] bg-white px-3 py-2 text-xs" />
+          <input placeholder="Orig. Bill No." value={billNo} onChange={(e) => setBillNo(e.target.value)} className="rounded-xl border border-[#E7E4DC] bg-white px-3 py-2 text-xs" />
+          <input required type="number" min="1" step="any" placeholder="Amount ₹ *" value={amount} onChange={(e) => setAmount(e.target.value)} className="rounded-xl border border-[#E7E4DC] bg-white px-3 py-2 text-xs" />
+          <input placeholder="Reason" value={reason} onChange={(e) => setReason(e.target.value)} className="rounded-xl border border-[#E7E4DC] bg-white px-3 py-2 text-xs" />
+          <button type="submit" disabled={saving} className="rounded-xl bg-[#C85A32] px-3 py-2 text-xs font-bold text-white">
+            {saving ? 'Saving…' : 'Issue Debit Note'}
+          </button>
+        </form>
+      )}
+
+      {notes.length > 0 && (
+        <div className="divide-y divide-slate-100">
+          {notes.slice(0, 10).map((dn) => (
+            <div key={dn.id} className="flex items-center justify-between py-2.5 text-xs">
+              <div>
+                <span className="font-bold text-slate-900">{dn.dn_number}</span> · {dn.supplier_name}
+                {dn.original_bill_no ? ` (Bill ${dn.original_bill_no})` : ''}
+                <p className="text-[11px] text-slate-500">{dn.date} · {dn.reason}</p>
+              </div>
+              <span className="tabular-nums font-bold text-emerald-700">−{formatINR(dn.amount)}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

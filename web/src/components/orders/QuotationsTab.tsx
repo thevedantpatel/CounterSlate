@@ -195,7 +195,25 @@ export function QuotationsTab({
                   <button
                     type="button"
                     onClick={() => {
-                      const msg = `Namaste ${pObj?.name || ''}, Quotation ${q.quote_number} total: ${formatINR(q.total_amount)}${q.valid_until ? ` (Valid till ${q.valid_until})` : ''}. Reply to confirm!`;
+                      const itemsHtml = (q.quotation_items || [])
+                        .map(
+                          (it, idx) =>
+                            `<tr><td style="padding:6px;border-bottom:1px solid #eee">${idx + 1}</td><td style="padding:6px;border-bottom:1px solid #eee">${it.item_name}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right">${it.quantity} ${it.uom || ''}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right">₹${Number(it.unit_rate || 0).toFixed(2)}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right">${Number(it.gst_rate || 0)}%</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right">₹${Number(it.line_total || 0).toFixed(2)}</td></tr>`
+                        )
+                        .join('');
+                      const win = window.open('', '_blank', 'width=840,height=900');
+                      if (!win) return;
+                      win.document.write(`<!doctype html><html><head><title>Proforma Invoice ${q.quote_number}</title></head><body style="font-family:sans-serif;padding:28px;color:#111827"><div style="display:flex;justify-content:space-between;border-bottom:2px solid #111827;padding-bottom:12px"><div><h2 style="margin:0">PROFORMA INVOICE</h2><p style="margin:4px 0 0;font-size:12px;color:#5C6470">Advance / Order Confirmation (Not a Tax Invoice)</p></div><div style="text-align:right;font-size:12px"><strong>PI-${q.quote_number}</strong><br/>Date: ${q.quote_date}${q.valid_until ? `<br/>Valid till: ${q.valid_until}` : ''}</div></div><div style="margin:16px 0;font-size:13px"><strong>To:</strong> ${pObj?.name || 'Buyer'}${q.site_name ? ` · Site: ${q.site_name}` : ''}</div><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#FAF9F6;text-align:left"><th style="padding:6px">#</th><th style="padding:6px">Item</th><th style="padding:6px;text-align:right">Qty</th><th style="padding:6px;text-align:right">Rate</th><th style="padding:6px;text-align:right">GST</th><th style="padding:6px;text-align:right">Amount</th></tr></thead><tbody>${itemsHtml}</tbody></table><div style="margin-top:18px;text-align:right;font-size:16px;font-weight:700">Total Payable (Advance): ${formatINR(q.total_amount)}</div>${q.notes ? `<p style="margin-top:14px;font-size:12px;color:#5C6470">Note: ${q.notes}</p>` : ''}<script>window.print()</script></body></html>`);
+                      win.document.close();
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E7E4DC] bg-white text-xs font-semibold text-[#111827] hover:bg-slate-50"
+                  >
+                    Proforma PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const msg = `Namaste ${pObj?.name || ''}, Proforma / Quotation ${q.quote_number} total: ${formatINR(q.total_amount)}${q.valid_until ? ` (Valid till ${q.valid_until})` : ''}. Reply to confirm!`;
                       window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"

@@ -774,12 +774,37 @@ phase4Router.post('/pdc/:id/status', requireStaffAuth, async (req: AuthedRequest
   res.json({ ok: true, status: nextStatus });
 });
 
-// ── SUPPLIER PURCHASE BILLS (UNLOCKS GSTR-2B & PAYABLES) ─────────────────────
+// ── SUPPLIER PURCHASE BILLS (UNIFIED STOCK + PAYABLES + GSTR-2B) ───────────────
+async function readTplSettings(supabase: NonNullable<ReturnType<typeof getSupabaseAdmin>>, clientId: string) {
+  const { data } = await supabase
+    .from('clients')
+    .select('gstin, state, template_settings')
+    .eq('id', clientId)
+    .single();
+  return {
+    gstin: (data?.gstin as string | null) || null,
+    state: (data?.state as string | null) || null,
+    tpl: ((data?.template_settings as Record<string, unknown> | null) || {}),
+  };
+}
+
+async function saveTplKey(
+  supabase: NonNullable<ReturnType<typeof getSupabaseAdmin>>,
+  clientId: string,
+  tpl: Record<string, unknown>,
+  key: string,
+  value: unknown
+) {
+  const next = { ...tpl, [key]: value };
+  const { error } = await supabase.from('clients').update({ template_settings: next }).eq('id', clientId);
+  if (error) throw new Error(error.message);
+}
+
 phase4Router.get('/purchases', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
   const supabase = getSupabaseAdmin()!;
   const { data, error } = await supabase
     .from('purchase_bills')
-    .select('*')
+    .select('*, purchase_bill_items(*)')
     .eq('client_id', req.staff!.clientId)
     .order('bill_date', { ascending: false })
     .limit(100);
@@ -792,25 +817,66 @@ phase4Router.get('/purchases', requireStaffAuth, async (req: AuthedRequest, res:
 
 phase4Router.post('/purchases', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
   const supabase = getSupabaseAdmin()!;
+  const { clientId, staffUserId } = req.staff!;
   const supplierName = String(req.body?.supplier_name || '').trim();
   const invNo = String(req.body?.supplier_inv_no || '').trim();
   if (!supplierName || !invNo) {
     res.status(400).json({ error: 'Supplier name and bill/invoice number are required' });
     return;
   }
-  const taxable = Number(req.body?.taxable_amount || 0);
-  const cgst = Number(req.body?.cgst_amount || 0);
-  const sgst = Number(req.body?.sgst_amount || 0);
-  const igst = Number(req.body?.igst_amount || 0);
+
+  const rawItems = Array.isArray(req.body?.items)
+    ? (req.body.items as Array<{
+        client_item_id?: string;
+        item_name?: string;
+        qty?: number;
+        uom?: string;
+        unit_rate?: number;
+        gst_rate?: number;
+        batch_shade_code?: string;
+      }>)
+    : [];
+
+  const supplierGstin = req.body?.supplier_gstin ? String(req.body.supplier_gstin).trim().toUpperCase() : null;
+  const { gstin: clientGstin, state: clientState, tpl } = await readTplSettings(supabase, clientId);
+  const sellerCode = resolveGstStateCode(clientGstin, clientState, '');
+  const supCode = resolveGstStateCode(supplierGstin, null, '');
+  const isInterstate = Boolean(sellerCode && supCode && sellerCode !== supCode);
+
+  let taxable = Number(req.body?.taxable_amount || 0);
+  let cgst = Number(req.body?.cgst_amount || 0);
+  let sgst = Number(req.body?.sgst_amount || 0);
+  let igst = Number(req.body?.igst_amount || 0);
+
+  if (rawItems.length > 0 && taxable <= 0) {
+    taxable = 0;
+    cgst = 0;
+    sgst = 0;
+    igst = 0;
+    for (const ln of rawItems) {
+      const q = Math.max(0, Number(ln.qty || 0));
+      const r = Math.max(0, Number(ln.unit_rate || 0));
+      const g = Math.max(0, Number(ln.gst_rate ?? 18));
+      const lineTaxable = q * r;
+      const lineTax = (lineTaxable * g) / 100;
+      taxable += lineTaxable;
+      if (isInterstate) igst += lineTax;
+      else {
+        cgst += lineTax / 2;
+        sgst += lineTax / 2;
+      }
+    }
+  }
+
   const total = Number(req.body?.total_amount || taxable + cgst + sgst + igst);
 
   const { data, error } = await supabase
     .from('purchase_bills')
     .insert({
-      client_id: req.staff!.clientId,
+      client_id: clientId,
       supplier_party_id: req.body?.supplier_party_id || null,
       supplier_name: supplierName,
-      supplier_gstin: req.body?.supplier_gstin ? String(req.body.supplier_gstin).trim().toUpperCase() : null,
+      supplier_gstin: supplierGstin,
       supplier_inv_no: invNo,
       bill_date: req.body?.bill_date || istToday(),
       taxable_amount: Math.round(taxable * 100) / 100,
@@ -818,7 +884,7 @@ phase4Router.post('/purchases', requireStaffAuth, async (req: AuthedRequest, res
       sgst_amount: Math.round(sgst * 100) / 100,
       igst_amount: Math.round(igst * 100) / 100,
       total_amount: Math.round(total * 100) / 100,
-      created_by: req.staff!.staffUserId,
+      created_by: staffUserId,
     })
     .select('*')
     .single();
@@ -826,11 +892,507 @@ phase4Router.post('/purchases', requireStaffAuth, async (req: AuthedRequest, res
     res.status(409).json({ error: 'Run ALL_PHASE2A_TO_4_MASTER.sql in Supabase first.', migrationPending: true });
     return;
   }
-  if (error) {
-    res.status(500).json({ error: error.message });
+  if (error || !data) {
+    res.status(500).json({ error: error?.message || 'Failed to save purchase bill' });
     return;
   }
-  res.status(201).json({ ok: true, purchase: data });
+
+  // Unified Purchase: Insert line items & automatically add stock to item_batches + stock_ledger
+  const validLines = rawItems.filter((l) => Number(l.qty || 0) > 0 && (l.client_item_id || l.item_name));
+  if (validLines.length > 0) {
+    await supabase.from('purchase_bill_items').insert(
+      validLines.map((l) => ({
+        client_id: clientId,
+        purchase_bill_id: data.id,
+        client_item_id: l.client_item_id || null,
+        item_name: String(l.item_name || 'Item'),
+        qty: Number(l.qty || 0),
+        unit_rate: Number(l.unit_rate || 0),
+        gst_rate: Number(l.gst_rate ?? 18),
+      }))
+    );
+
+    for (const l of validLines) {
+      if (!l.client_item_id) continue;
+      const qtyIn = Number(l.qty || 0);
+      const shade = String(l.batch_shade_code || 'STD').trim() || 'STD';
+      const { data: existingBatch } = await supabase
+        .from('item_batches')
+        .select('id, qty_available')
+        .eq('client_id', clientId)
+        .eq('item_id', l.client_item_id)
+        .eq('batch_shade_code', shade)
+        .maybeSingle();
+
+      let batchId: string | null = null;
+      let nextBal = qtyIn;
+      if (existingBatch) {
+        nextBal = Number(existingBatch.qty_available || 0) + qtyIn;
+        await supabase
+          .from('item_batches')
+          .update({ qty_available: nextBal, updated_at: new Date().toISOString() })
+          .eq('id', existingBatch.id);
+        batchId = existingBatch.id;
+      } else {
+        const { data: insBatch } = await supabase
+          .from('item_batches')
+          .insert({
+            client_id: clientId,
+            item_id: l.client_item_id,
+            batch_shade_code: shade,
+            qty_available: qtyIn,
+          })
+          .select('id')
+          .single();
+        batchId = insBatch?.id || null;
+      }
+
+      if (batchId) {
+        await supabase.from('stock_ledger').insert({
+          client_id: clientId,
+          item_id: l.client_item_id,
+          batch_id: batchId,
+          movement_type: 'stock_in',
+          qty_change: qtyIn,
+          balance_after: nextBal,
+          reference_type: 'purchase',
+          note: `Purchase ${invNo} (${supplierName})`,
+          created_by: staffUserId,
+        });
+      }
+    }
+  }
+
+  // If converted from a PO, mark PO received
+  if (req.body?.po_id) {
+    const pos = Array.isArray(tpl.purchase_orders) ? (tpl.purchase_orders as Array<Record<string, unknown>>) : [];
+    const nextPos = pos.map((po) => (po.id === req.body.po_id ? { ...po, status: 'received', bill_no: invNo } : po));
+    await saveTplKey(supabase, clientId, tpl, 'purchase_orders', nextPos);
+  }
+
+  res.status(201).json({ ok: true, purchase: data, stockAddedCount: validLines.filter((l) => l.client_item_id).length });
+});
+
+// ── PURCHASE ORDERS (PO → CONVERT TO PURCHASE BILL) ────────────────────────────
+phase4Router.get('/purchase-orders', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  const supabase = getSupabaseAdmin()!;
+  const { tpl } = await readTplSettings(supabase, req.staff!.clientId);
+  const pos = Array.isArray(tpl.purchase_orders) ? tpl.purchase_orders : [];
+  res.json({ ok: true, purchaseOrders: pos });
+});
+
+phase4Router.post('/purchase-orders', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const supplierName = String(req.body?.supplier_name || '').trim();
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  if (!supplierName || items.length === 0) {
+    res.status(400).json({ error: 'Supplier name and at least 1 item are required' });
+    return;
+  }
+  const { tpl } = await readTplSettings(supabase, clientId);
+  const existing = Array.isArray(tpl.purchase_orders) ? (tpl.purchase_orders as Array<Record<string, unknown>>) : [];
+  const poNumber = `PO/${String(existing.length + 1).padStart(4, '0')}`;
+  const totalEst = items.reduce(
+    (s: number, i: { qty?: number; unit_rate?: number; gst_rate?: number }) =>
+      s + Number(i.qty || 0) * Number(i.unit_rate || 0) * (1 + Number(i.gst_rate ?? 18) / 100),
+    0
+  );
+  const newPo = {
+    id: crypto.randomUUID(),
+    po_number: poNumber,
+    supplier_party_id: req.body?.supplier_party_id || null,
+    supplier_name: supplierName,
+    supplier_gstin: req.body?.supplier_gstin ? String(req.body.supplier_gstin).trim().toUpperCase() : null,
+    expected_date: req.body?.expected_date || null,
+    notes: req.body?.notes ? String(req.body.notes).trim() : null,
+    status: 'pending',
+    total_estimated: Math.round(totalEst * 100) / 100,
+    items,
+    created_at: new Date().toISOString(),
+  };
+  await saveTplKey(supabase, clientId, tpl, 'purchase_orders', [newPo, ...existing].slice(0, 200));
+  res.status(201).json({ ok: true, purchaseOrder: newPo });
+});
+
+phase4Router.patch('/purchase-orders/:id/status', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const nextStatus = String(req.body?.status || 'cancelled');
+  const { tpl } = await readTplSettings(supabase, clientId);
+  const existing = Array.isArray(tpl.purchase_orders) ? (tpl.purchase_orders as Array<Record<string, unknown>>) : [];
+  const updated = existing.map((po) => (po.id === String(req.params.id) ? { ...po, status: nextStatus } : po));
+  await saveTplKey(supabase, clientId, tpl, 'purchase_orders', updated);
+  res.json({ ok: true });
+});
+
+// ── DEBIT NOTES (PURCHASE RETURN TO SUPPLIER) ──────────────────────────────────
+phase4Router.get('/debit-notes', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  const supabase = getSupabaseAdmin()!;
+  const { tpl } = await readTplSettings(supabase, req.staff!.clientId);
+  const notes = Array.isArray(tpl.debit_notes) ? tpl.debit_notes : [];
+  res.json({ ok: true, debitNotes: notes });
+});
+
+phase4Router.post('/debit-notes', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  const supabase = getSupabaseAdmin()!;
+  const { clientId, staffUserId } = req.staff!;
+  const supplierName = String(req.body?.supplier_name || '').trim();
+  const amount = Number(req.body?.amount || 0);
+  if (!supplierName || amount <= 0) {
+    res.status(400).json({ error: 'Supplier name and positive amount are required' });
+    return;
+  }
+
+  const itemId = req.body?.client_item_id ? String(req.body.client_item_id) : null;
+  const qtyOut = Number(req.body?.qty || 0);
+  if (itemId && qtyOut > 0) {
+    const { data: batches } = await supabase
+      .from('item_batches')
+      .select('id, qty_available')
+      .eq('client_id', clientId)
+      .eq('item_id', itemId)
+      .order('qty_available', { ascending: false })
+      .limit(1);
+    const b = batches?.[0];
+    if (b) {
+      const nextBal = Math.max(0, Number(b.qty_available || 0) - qtyOut);
+      await supabase
+        .from('item_batches')
+        .update({ qty_available: nextBal, updated_at: new Date().toISOString() })
+        .eq('id', b.id);
+      await supabase.from('stock_ledger').insert({
+        client_id: clientId,
+        item_id: itemId,
+        batch_id: b.id,
+        movement_type: 'stock_out',
+        qty_change: -qtyOut,
+        balance_after: nextBal,
+        reference_type: 'debit_note',
+        note: `Debit Note to ${supplierName}: ${String(req.body?.reason || 'Purchase Return')}`,
+        created_by: staffUserId,
+      });
+    }
+  }
+
+  const { tpl } = await readTplSettings(supabase, clientId);
+  const existing = Array.isArray(tpl.debit_notes) ? (tpl.debit_notes as Array<Record<string, unknown>>) : [];
+  const dnNumber = `DN/${String(existing.length + 1).padStart(4, '0')}`;
+  const note = {
+    id: crypto.randomUUID(),
+    dn_number: dnNumber,
+    supplier_party_id: req.body?.supplier_party_id || null,
+    supplier_name: supplierName,
+    original_bill_no: req.body?.original_bill_no ? String(req.body.original_bill_no).trim() : null,
+    reason: String(req.body?.reason || 'Purchase Return / Rate Difference').trim(),
+    item_name: req.body?.item_name ? String(req.body.item_name) : null,
+    qty: qtyOut > 0 ? qtyOut : null,
+    taxable_amount: Number(req.body?.taxable_amount || amount),
+    gst_amount: Number(req.body?.gst_amount || 0),
+    amount: Math.round(amount * 100) / 100,
+    date: req.body?.date || istToday(),
+    created_at: new Date().toISOString(),
+  };
+  await saveTplKey(supabase, clientId, tpl, 'debit_notes', [note, ...existing].slice(0, 300));
+  res.status(201).json({ ok: true, debitNote: note });
+});
+
+// ── STOCK AUDIT / PHYSICAL SHORTAGE-EXCESS JOURNAL ─────────────────────────────
+phase4Router.post('/stock-adjust', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  const supabase = getSupabaseAdmin()!;
+  const { clientId, staffUserId } = req.staff!;
+  const itemId = String(req.body?.item_id || '');
+  const batchId = req.body?.batch_id ? String(req.body.batch_id) : null;
+  const delta = Number(req.body?.qty_delta || 0);
+  const reason = String(req.body?.reason || 'Physical Stock Audit').trim();
+  if (!itemId || !delta) {
+    res.status(400).json({ error: 'Item and non-zero quantity adjustment required' });
+    return;
+  }
+
+  let targetBatchId = batchId;
+  let currentQty = 0;
+  if (targetBatchId) {
+    const { data: b } = await supabase
+      .from('item_batches')
+      .select('id, qty_available')
+      .eq('id', targetBatchId)
+      .eq('client_id', clientId)
+      .single();
+    if (!b) {
+      res.status(404).json({ error: 'Batch not found' });
+      return;
+    }
+    currentQty = Number(b.qty_available || 0);
+  } else {
+    const { data: batches } = await supabase
+      .from('item_batches')
+      .select('id, qty_available')
+      .eq('client_id', clientId)
+      .eq('item_id', itemId)
+      .limit(1);
+    if (batches?.[0]) {
+      targetBatchId = batches[0].id;
+      currentQty = Number(batches[0].qty_available || 0);
+    } else {
+      const { data: ins } = await supabase
+        .from('item_batches')
+        .insert({ client_id: clientId, item_id: itemId, batch_shade_code: 'STD', qty_available: 0 })
+        .select('id')
+        .single();
+      targetBatchId = ins?.id || null;
+      currentQty = 0;
+    }
+  }
+
+  if (!targetBatchId) {
+    res.status(500).json({ error: 'Could not resolve batch' });
+    return;
+  }
+
+  const nextBal = Math.max(0, currentQty + delta);
+  await supabase
+    .from('item_batches')
+    .update({ qty_available: nextBal, updated_at: new Date().toISOString() })
+    .eq('id', targetBatchId);
+
+  await supabase.from('stock_ledger').insert({
+    client_id: clientId,
+    item_id: itemId,
+    batch_id: targetBatchId,
+    movement_type: delta > 0 ? 'audit_excess' : 'audit_shortage',
+    qty_change: delta,
+    balance_after: nextBal,
+    reference_type: 'stock_journal',
+    note: reason,
+    created_by: staffUserId,
+  });
+
+  res.json({ ok: true, balance_after: nextBal });
+});
+
+// ── SUPPLIER PAYABLES ("TO PAY SUPPLIERS") ─────────────────────────────────────
+phase4Router.get('/payables', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role === 'godown') {
+    res.status(403).json({ error: 'Restricted' });
+    return;
+  }
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const [{ data: bills }, { data: payouts }, { tpl }] = await Promise.all([
+    supabase.from('purchase_bills').select('*').eq('client_id', clientId),
+    supabase
+      .from('vouchers')
+      .select('party_id, amount, parties(name)')
+      .eq('client_id', clientId)
+      .eq('voucher_type', 'payment')
+      .eq('approval_status', 'approved'),
+    readTplSettings(supabase, clientId),
+  ]);
+
+  const debitNotes = Array.isArray(tpl.debit_notes)
+    ? (tpl.debit_notes as Array<{ supplier_name?: string; supplier_party_id?: string | null; amount?: number }>)
+    : [];
+
+  const map = new Map<
+    string,
+    {
+      supplier_name: string;
+      supplier_party_id: string | null;
+      billed: number;
+      debit_notes: number;
+      paid: number;
+      balance_payable: number;
+      bill_count: number;
+    }
+  >();
+
+  const normKey = (name?: string | null, pid?: string | null) =>
+    pid ? `id:${pid}` : `name:${String(name || 'Supplier').trim().toLowerCase()}`;
+
+  for (const b of bills || []) {
+    const k = normKey(b.supplier_name, b.supplier_party_id);
+    const cur = map.get(k) || {
+      supplier_name: b.supplier_name,
+      supplier_party_id: b.supplier_party_id || null,
+      billed: 0,
+      debit_notes: 0,
+      paid: 0,
+      balance_payable: 0,
+      bill_count: 0,
+    };
+    cur.billed += Number(b.total_amount || 0);
+    cur.bill_count += 1;
+    map.set(k, cur);
+  }
+
+  for (const dn of debitNotes) {
+    const k = normKey(dn.supplier_name, dn.supplier_party_id);
+    const cur = map.get(k);
+    if (cur) cur.debit_notes += Number(dn.amount || 0);
+  }
+
+  for (const p of payouts || []) {
+    const partyObj = Array.isArray(p.parties) ? p.parties[0] : p.parties;
+    const pname = (partyObj as { name?: string } | null)?.name || '';
+    // Match either by party_id or supplier name
+    for (const [k, cur] of map.entries()) {
+      if ((p.party_id && cur.supplier_party_id === p.party_id) || (pname && cur.supplier_name.toLowerCase() === pname.toLowerCase())) {
+        cur.paid += Number(p.amount || 0);
+        map.set(k, cur);
+        break;
+      }
+    }
+  }
+
+  const suppliers = Array.from(map.values())
+    .map((s) => ({
+      ...s,
+      billed: Math.round(s.billed * 100) / 100,
+      debit_notes: Math.round(s.debit_notes * 100) / 100,
+      paid: Math.round(s.paid * 100) / 100,
+      balance_payable: Math.max(0, Math.round((s.billed - s.debit_notes - s.paid) * 100) / 100),
+    }))
+    .sort((a, b) => b.balance_payable - a.balance_payable);
+
+  const totalPayable = Math.round(suppliers.reduce((s, r) => s + r.balance_payable, 0) * 100) / 100;
+  res.json({ ok: true, totalPayable, suppliers });
+});
+
+// ── JOURNAL VOUCHERS (JV — LEDGER ADJUSTMENTS / ROUND-OFF / TDS) ───────────────
+phase4Router.get('/journal-vouchers', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  const supabase = getSupabaseAdmin()!;
+  const { tpl } = await readTplSettings(supabase, req.staff!.clientId);
+  const jvs = Array.isArray(tpl.journal_vouchers) ? tpl.journal_vouchers : [];
+  res.json({ ok: true, journalVouchers: jvs });
+});
+
+phase4Router.post('/journal-vouchers', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const debitAccount = String(req.body?.debit_account || '').trim();
+  const creditAccount = String(req.body?.credit_account || '').trim();
+  const amount = Number(req.body?.amount || 0);
+  if (!debitAccount || !creditAccount || amount <= 0) {
+    res.status(400).json({ error: 'Debit account, Credit account, and positive amount required' });
+    return;
+  }
+  const { tpl } = await readTplSettings(supabase, clientId);
+  const existing = Array.isArray(tpl.journal_vouchers) ? (tpl.journal_vouchers as Array<Record<string, unknown>>) : [];
+  const jvNumber = `JV/${String(existing.length + 1).padStart(4, '0')}`;
+  const jv = {
+    id: crypto.randomUUID(),
+    jv_number: jvNumber,
+    date: req.body?.date || istToday(),
+    debit_account: debitAccount,
+    credit_account: creditAccount,
+    amount: Math.round(amount * 100) / 100,
+    narration: String(req.body?.narration || '').trim() || 'Adjustment Journal Entry',
+    created_at: new Date().toISOString(),
+  };
+  await saveTplKey(supabase, clientId, tpl, 'journal_vouchers', [jv, ...existing].slice(0, 300));
+  res.status(201).json({ ok: true, journalVoucher: jv });
+});
+
+// ── OWNER MONTHLY PULSE: GSTR-3B NET TAX + P&L SNAPSHOT ───────────────────────
+phase4Router.get('/reports/monthly-pulse', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role === 'godown') {
+    res.status(403).json({ error: 'Restricted' });
+    return;
+  }
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const monthParam = String(req.query.month || istToday().slice(0, 7)); // YYYY-MM
+  const monthStart = `${monthParam}-01`;
+  const [y, m] = monthParam.split('-').map(Number);
+  const nextMonth = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+
+  const [{ data: docs }, { data: purchases }, { data: expenses }, { tpl }] = await Promise.all([
+    supabase
+      .from('documents')
+      .select('doc_type, total_amount, subtotal_taxable, total_cgst, total_sgst, total_igst')
+      .eq('client_id', clientId)
+      .eq('status', 'approved')
+      .gte('created_at', `${monthStart}T00:00:00+05:30`)
+      .lt('created_at', `${nextMonth}T00:00:00+05:30`),
+    supabase
+      .from('purchase_bills')
+      .select('taxable_amount, cgst_amount, sgst_amount, igst_amount, total_amount')
+      .eq('client_id', clientId)
+      .gte('bill_date', monthStart)
+      .lt('bill_date', nextMonth),
+    supabase
+      .from('vouchers')
+      .select('amount')
+      .eq('client_id', clientId)
+      .eq('voucher_type', 'expense')
+      .eq('approval_status', 'approved')
+      .gte('voucher_date', monthStart)
+      .lt('voucher_date', nextMonth),
+    readTplSettings(supabase, clientId),
+  ]);
+
+  let gstSales = 0;
+  let memoSales = 0;
+  let returnsVal = 0;
+  let outputGst = 0;
+
+  for (const d of docs || []) {
+    const amt = Number(d.total_amount || 0);
+    if (d.doc_type === 'return') {
+      returnsVal += amt;
+    } else if (d.doc_type === 'invoice') {
+      gstSales += amt;
+      outputGst += Number(d.total_cgst || 0) + Number(d.total_sgst || 0) + Number(d.total_igst || 0);
+    } else {
+      memoSales += amt;
+    }
+  }
+
+  let purchaseTotal = 0;
+  let inputItc = 0;
+  for (const p of purchases || []) {
+    purchaseTotal += Number(p.total_amount || 0);
+    inputItc += Number(p.cgst_amount || 0) + Number(p.sgst_amount || 0) + Number(p.igst_amount || 0);
+  }
+
+  const debitNotes = Array.isArray(tpl.debit_notes)
+    ? (tpl.debit_notes as Array<{ date?: string; amount?: number; gst_amount?: number }>)
+    : [];
+  let dnTotal = 0;
+  let dnGst = 0;
+  for (const dn of debitNotes) {
+    if (String(dn.date || '').slice(0, 7) === monthParam) {
+      dnTotal += Number(dn.amount || 0);
+      dnGst += Number(dn.gst_amount || 0);
+    }
+  }
+
+  const expenseTotal = (expenses || []).reduce((s, e) => s + Number(e.amount || 0), 0);
+  const netSales = Math.max(0, gstSales + memoSales - returnsVal);
+  const netPurchases = Math.max(0, purchaseTotal - dnTotal);
+  const netInputItc = Math.max(0, inputItc - dnGst);
+  const netGstPayable = Math.round((outputGst - netInputItc) * 100) / 100;
+  const estSurplus = Math.round((netSales - netPurchases - expenseTotal) * 100) / 100;
+
+  res.json({
+    ok: true,
+    month: monthParam,
+    gstr3b: {
+      outputGst: Math.round(outputGst * 100) / 100,
+      inputItc: Math.round(netInputItc * 100) / 100,
+      netGstPayable,
+    },
+    pnl: {
+      gstSales: Math.round(gstSales * 100) / 100,
+      memoSales: Math.round(memoSales * 100) / 100,
+      returnsVal: Math.round(returnsVal * 100) / 100,
+      netSales: Math.round(netSales * 100) / 100,
+      netPurchases: Math.round(netPurchases * 100) / 100,
+      expenseTotal: Math.round(expenseTotal * 100) / 100,
+      estSurplus,
+    },
+  });
 });
 
 // ── LR / TRANSPORTER / POD DISPATCH UPDATE ────────────────────────────────────

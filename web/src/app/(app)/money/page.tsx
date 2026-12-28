@@ -34,9 +34,10 @@ import { OutstandingsPanel } from '@/components/money/OutstandingsPanel';
 import { DaybookPanel } from '@/components/money/DaybookPanel';
 import { BankMatcherPanel } from '@/components/money/BankMatcherPanel';
 import { PdcChequesPanel } from '@/components/money/PdcChequesPanel';
+import { SupplierPayablesPanel, OwnerMonthlyPulseAndJvPanel } from '@/components/money/OwnerPulseAndPayablesPanel';
 
 type BookFilter = 'combined' | 'gst' | 'memo';
-type SubTab = 'activity' | 'outstandings' | 'daybook' | 'bank_match' | 'pdc' | 'galla' | 'banks';
+type SubTab = 'activity' | 'outstandings' | 'payables' | 'daybook' | 'bank_match' | 'pdc' | 'galla' | 'banks';
 type PaymentMode = 'cash' | 'upi' | 'neft_rtgs' | 'cheque';
 
 const MODE_LABELS: Record<string, string> = {
@@ -769,7 +770,7 @@ export default function MoneyPage() {
         <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-[#E7E4DC] bg-white p-1.5">
           {[
             { id: 'today' as const, label: 'Today & Galla', active: subTab === 'activity' || subTab === 'galla' || subTab === 'daybook', target: 'activity' as SubTab },
-            { id: 'dues' as const, label: 'Pending Dues', active: subTab === 'outstandings' || subTab === 'pdc', target: 'outstandings' as SubTab },
+            { id: 'dues' as const, label: 'Pending Dues', active: subTab === 'outstandings' || subTab === 'payables' || subTab === 'pdc', target: 'outstandings' as SubTab },
             { id: 'banks' as const, label: 'Banks & More', active: subTab === 'banks' || subTab === 'bank_match', target: 'banks' as SubTab },
           ].map((grp) => (
             <button
@@ -793,9 +794,10 @@ export default function MoneyPage() {
                 ['galla', `Galla & Expenses (${todayExpenses.length})`],
                 ['daybook', 'Daybook'],
               ] as const)
-            : subTab === 'outstandings' || subTab === 'pdc'
+            : subTab === 'outstandings' || subTab === 'payables' || subTab === 'pdc'
               ? ([
-                  ['outstandings', 'Bill-Wise Dues'],
+                  ['outstandings', 'Receivables (To Collect)'],
+                  ['payables', 'Payables (To Suppliers)'],
                   ['pdc', 'PDC Cheques'],
                 ] as const)
               : ([
@@ -820,6 +822,7 @@ export default function MoneyPage() {
       </div>
 
       {subTab === 'outstandings' && <OutstandingsPanel book={book} />}
+      {subTab === 'payables' && <SupplierPayablesPanel />}
       {subTab === 'daybook' && <DaybookPanel book={book} />}
       {subTab === 'bank_match' && (
         <BankMatcherPanel accounts={accounts} parties={parties} onMatched={() => void loadSummary(book)} />
@@ -1051,6 +1054,7 @@ export default function MoneyPage() {
               );
             })}
           </div>
+          <OwnerMonthlyPulseAndJvPanel />
         </div>
       )}
 
