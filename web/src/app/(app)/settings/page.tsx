@@ -9,6 +9,7 @@ import { formatINR } from '@/lib/format';
 import { TallyExportV2Card } from '@/components/settings/TallyExportV2Card';
 import { StaffAndLangCard } from '@/components/settings/StaffAndLangCard';
 import { Gstr2bCard } from '@/components/settings/Gstr2bCard';
+import { BulkImportCard } from '@/components/settings/BulkImportCard';
 
 interface TemplateSettingsState {
   shop_address: string;
@@ -87,6 +88,13 @@ export default function SettingsTemplatePage() {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState<'logo' | 'signature' | null>(null);
   const [settingsTab, setSettingsTab] = useState<'design' | 'staff' | 'ca' | 'backup'>('design');
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t === 'backup' || t === 'staff' || t === 'ca' || t === 'design') {
+      setSettingsTab(t);
+    }
+  }, []);
 
   const fy = useMemo(() => getCurrentFyLabel(), []);
 
@@ -1108,6 +1116,7 @@ export default function SettingsTemplatePage() {
 
       {settingsTab === 'backup' && (
         <div className="space-y-4">
+          <BulkImportCard />
           <div className="rounded-2xl border border-[#E7E4DC] bg-white p-5 space-y-3">
             <h3 className="text-sm font-bold text-[#111827]">Full Shop Excel Backup</h3>
             <p className="text-xs text-slate-500">

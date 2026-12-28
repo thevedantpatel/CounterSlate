@@ -7,6 +7,7 @@ import { buildEwayBillJsonV103 } from '../services/ewayBillJson';
 import { buildNicEInvoiceJsonV11, resolveGstStateCode } from '../services/einvoiceJson';
 import { Gstr2bInvoice, reconcileGstr2b } from '../services/gstr2bMatcher';
 import { classifyAskIntent } from '../services/askBusiness';
+import { parseBulkItemsFile, parseBulkPartiesFile } from '../services/bulkImporter';
 
 export const phase4Router = Router();
 
@@ -1419,4 +1420,214 @@ phase4Router.patch('/orders/:id/dispatch', requireStaffAuth, async (req: AuthedR
     return;
   }
   res.json({ ok: true, document: data });
+});
+
+// ── BULK IMPORT FROM TALLY XML / MIRACLE / BUSY / EXCEL / CSV (RAM-ONLY) ─────
+phase4Router.post('/import', requireStaffAuth, ramUpload.single('file'), async (req: AuthedRequest, res: Response) => {
+  if (!req.file) {
+    res.status(400).json({ error: 'Upload a .csv, .xlsx, or Tally .xml file' });
+    return;
+  }
+  const kind = String(req.body?.kind || 'items') === 'parties' ? 'parties' : 'items';
+  const dryRun = String(req.body?.dry_run ?? 'true') !== 'false';
+  const supabase = getSupabaseAdmin()!;
+  const { clientId, staffUserId } = req.staff!;
+
+  try {
+    if (kind === 'items') {
+      const parsed = await parseBulkItemsFile(req.file.buffer, req.file.originalname || 'import.csv');
+      if (parsed.length === 0) {
+        res.status(400).json({ error: 'No items found in file. Check column headers (Item Name, MRP, Unit, Qty).' });
+        return;
+      }
+
+      const { data: existing } = await supabase
+        .from('client_items')
+        .select('item_name')
+        .eq('client_id', clientId)
+        .eq('is_active', true);
+      const existingSet = new Set((existing || []).map((e) => String(e.item_name || '').trim().toLowerCase()));
+
+      const seenInFile = new Set<string>();
+      const ready = [];
+      let duplicateCount = 0;
+      for (const row of parsed) {
+        const key = row.item_name.trim().toLowerCase();
+        if (existingSet.has(key) || seenInFile.has(key)) {
+          duplicateCount += 1;
+          continue;
+        }
+        seenInFile.add(key);
+        ready.push(row);
+      }
+
+      if (dryRun) {
+        res.json({
+          ok: true,
+          dryRun: true,
+          kind,
+          totalParsed: parsed.length,
+          duplicateCount,
+          readyCount: ready.length,
+          sample: ready.slice(0, 25),
+        });
+        return;
+      }
+
+      let importedCount = 0;
+      for (let i = 0; i < ready.length; i += 100) {
+        const chunk = ready.slice(i, i + 100);
+        const { data: inserted, error: insErr } = await supabase
+          .from('client_items')
+          .insert(
+            chunk.map((r) => ({
+              client_id: clientId,
+              item_name: r.item_name,
+              tally_item_name: r.tally_item_name,
+              brand: r.brand,
+              category: r.category,
+              hsn_code: r.hsn_code,
+              gst_rate: r.gst_rate,
+              mrp: r.mrp,
+              base_uom: r.base_uom,
+              track_batch_shade: r.shade_code !== 'STD',
+              is_active: true,
+            }))
+          )
+          .select('id, item_name');
+
+        if (insErr) {
+          res.status(500).json({ error: insErr.message });
+          return;
+        }
+        importedCount += (inserted || []).length;
+
+        const idByName = new Map((inserted || []).map((x) => [String(x.item_name).toLowerCase(), x.id]));
+        const withStock = chunk.filter((r) => r.opening_qty > 0 && idByName.has(r.item_name.toLowerCase()));
+        if (withStock.length > 0) {
+          const { data: batches } = await supabase
+            .from('item_batches')
+            .insert(
+              withStock.map((r) => ({
+                client_id: clientId,
+                item_id: idByName.get(r.item_name.toLowerCase())!,
+                batch_shade_code: r.shade_code || 'STD',
+                qty_available: r.opening_qty,
+              }))
+            )
+            .select('id, item_id, qty_available');
+
+          if (batches && batches.length > 0) {
+            await supabase.from('stock_ledger').insert(
+              batches.map((b) => ({
+                client_id: clientId,
+                item_id: b.item_id,
+                batch_id: b.id,
+                movement_type: 'stock_in',
+                qty_change: Number(b.qty_available),
+                balance_after: Number(b.qty_available),
+                reference_type: 'opening_import',
+                note: 'Bulk Opening Stock Import',
+                created_by: staffUserId,
+              }))
+            );
+          }
+        }
+      }
+
+      res.json({
+        ok: true,
+        dryRun: false,
+        kind,
+        totalParsed: parsed.length,
+        duplicateCount,
+        readyCount: ready.length,
+        importedCount,
+        sample: ready.slice(0, 10),
+      });
+      return;
+    }
+
+    // kind === 'parties'
+    const parsed = await parseBulkPartiesFile(req.file.buffer, req.file.originalname || 'parties.csv');
+    if (parsed.length === 0) {
+      res.status(400).json({ error: 'No parties found in file. Check column headers (Party Name, GSTIN, Opening Balance).' });
+      return;
+    }
+
+    const { data: existing } = await supabase
+      .from('parties')
+      .select('name')
+      .eq('client_id', clientId)
+      .eq('is_active', true);
+    const existingSet = new Set((existing || []).map((e) => String(e.name || '').trim().toLowerCase()));
+
+    const seenInFile = new Set<string>();
+    const ready = [];
+    let duplicateCount = 0;
+    for (const row of parsed) {
+      const key = row.name.trim().toLowerCase();
+      if (existingSet.has(key) || seenInFile.has(key)) {
+        duplicateCount += 1;
+        continue;
+      }
+      seenInFile.add(key);
+      ready.push(row);
+    }
+
+    if (dryRun) {
+      res.json({
+        ok: true,
+        dryRun: true,
+        kind,
+        totalParsed: parsed.length,
+        duplicateCount,
+        readyCount: ready.length,
+        sample: ready.slice(0, 25),
+      });
+      return;
+    }
+
+    let importedCount = 0;
+    for (let i = 0; i < ready.length; i += 100) {
+      const chunk = ready.slice(i, i + 100);
+      const { data: inserted, error: insErr } = await supabase
+        .from('parties')
+        .insert(
+          chunk.map((r) => ({
+            client_id: clientId,
+            name: r.name,
+            party_type: r.party_type,
+            phone: r.phone,
+            gstin: r.gstin,
+            state: r.state,
+            city: r.city,
+            address: r.address,
+            opening_balance: r.opening_balance,
+            credit_limit: r.credit_limit,
+            credit_days: r.credit_days,
+            is_active: true,
+          }))
+        )
+        .select('id');
+      if (insErr) {
+        res.status(500).json({ error: insErr.message });
+        return;
+      }
+      importedCount += (inserted || []).length;
+    }
+
+    res.json({
+      ok: true,
+      dryRun: false,
+      kind,
+      totalParsed: parsed.length,
+      duplicateCount,
+      readyCount: ready.length,
+      importedCount,
+      sample: ready.slice(0, 10),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Could not parse file' });
+  }
 });

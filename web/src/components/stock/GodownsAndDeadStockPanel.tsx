@@ -315,6 +315,12 @@ export function GodownsAndDeadStockPanel() {
         >
           <ReceiptText className="w-3.5 h-3.5" /> Purchase Bills &amp; PO →
         </a>
+        <a
+          href="/settings?tab=backup"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#111827] hover:bg-slate-50"
+        >
+          Import Tally / Busy / Excel →
+        </a>
       </div>
 
       {openSection === 'godowns' && (
