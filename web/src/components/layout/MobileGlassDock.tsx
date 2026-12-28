@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { MessageSquare, Plus, Wallet, History, Boxes } from 'lucide-react';
+import { MessageSquare, ShoppingBag, ReceiptText, Boxes, Wallet } from 'lucide-react';
 import { useI18n } from '@/lib/i18n';
 
 interface MobileGlassDockProps {
@@ -16,10 +16,15 @@ export function MobileGlassDock({ pendingDraftCount, missingMrpCount, isGodown }
   const { t } = useI18n();
 
   const isOrders = pathname === '/orders';
-  const isNew = pathname.startsWith('/new-order') || pathname.startsWith('/orders/new');
-  const isMoney = pathname.startsWith('/money');
-  const isHistory = pathname.startsWith('/history');
+  const isSales =
+    pathname.startsWith('/sales') ||
+    pathname.startsWith('/new-order') ||
+    pathname.startsWith('/orders/new') ||
+    pathname.startsWith('/history') ||
+    pathname.startsWith('/returns');
+  const isPurchase = pathname.startsWith('/purchase');
   const isStock = pathname.startsWith('/stock');
+  const isMoney = pathname.startsWith('/money');
 
   if (isGodown) {
     return (
@@ -79,32 +84,24 @@ export function MobileGlassDock({ pendingDraftCount, missingMrpCount, isGodown }
 
         <Link
           prefetch
-          href="/new-order"
+          href="/sales"
           className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition ${
-            isNew ? 'font-semibold text-[#111827]' : 'text-[#5C6470]'
+            isSales ? 'font-semibold text-[#C85A32]' : 'text-[#5C6470]'
           }`}
         >
-          <span
-            className={`flex h-7 w-7 items-center justify-center rounded-full transition ${
-              isNew
-                ? 'bg-[#111827] text-white shadow-sm'
-                : 'bg-[#FBF1EC] text-[#C85A32]'
-            }`}
-          >
-            <Plus className="h-4 w-4 stroke-[2.5]" />
-          </span>
-          <span>{t('new_order', 'New')}</span>
+          <ShoppingBag className="h-5 w-5" />
+          <span>Sales</span>
         </Link>
 
         <Link
           prefetch
-          href="/money"
+          href="/purchase"
           className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition ${
-            isMoney ? 'font-semibold text-[#C85A32]' : 'text-[#5C6470]'
+            isPurchase ? 'font-semibold text-[#C85A32]' : 'text-[#5C6470]'
           }`}
         >
-          <Wallet className="h-5 w-5" />
-          <span>{t('money', 'Money')}</span>
+          <ReceiptText className="h-5 w-5" />
+          <span>Purchase</span>
         </Link>
 
         <Link
@@ -125,13 +122,13 @@ export function MobileGlassDock({ pendingDraftCount, missingMrpCount, isGodown }
 
         <Link
           prefetch
-          href="/history"
+          href="/money"
           className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition ${
-            isHistory ? 'font-semibold text-[#C85A32]' : 'text-[#5C6470]'
+            isMoney ? 'font-semibold text-[#C85A32]' : 'text-[#5C6470]'
           }`}
         >
-          <History className="h-5 w-5" />
-          <span>History</span>
+          <Wallet className="h-5 w-5" />
+          <span>{t('money', 'Money')}</span>
         </Link>
       </div>
     </nav>

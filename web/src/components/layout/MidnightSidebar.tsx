@@ -4,12 +4,12 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   MessageSquare,
-  PlusCircle,
+  ShoppingBag,
+  ReceiptText,
   Wallet,
-  History,
   Users,
   Boxes,
-  RotateCcw,
+  BarChart3,
   Settings,
   Search,
   LogOut,
@@ -71,32 +71,20 @@ export function MidnightSidebar({
         ) : null,
     },
     {
-      href: '/new-order',
-      label: t('new_order', 'New Order'),
-      icon: PlusCircle,
+      href: '/sales',
+      label: 'Sales',
+      icon: ShoppingBag,
       badge: null,
     },
     {
-      href: '/money',
-      label: t('money', 'Money & Galla'),
-      icon: Wallet,
-      badge: null,
-    },
-    {
-      href: '/history',
-      label: t('history', 'Order History'),
-      icon: History,
-      badge: null,
-    },
-    {
-      href: '/parties',
-      label: t('parties', 'Parties'),
-      icon: Users,
+      href: '/purchase',
+      label: 'Purchase',
+      icon: ReceiptText,
       badge: null,
     },
     {
       href: '/stock',
-      label: t('stock', 'Stock'),
+      label: t('stock', 'Stock & Godowns'),
       icon: Boxes,
       badge:
         missingMrpCount > 0 ? (
@@ -106,9 +94,21 @@ export function MidnightSidebar({
         ) : null,
     },
     {
-      href: '/returns',
-      label: t('returns', 'Returns'),
-      icon: RotateCcw,
+      href: '/money',
+      label: t('money', 'Money & Khata'),
+      icon: Wallet,
+      badge: null,
+    },
+    {
+      href: '/reports',
+      label: 'GST & Reports',
+      icon: BarChart3,
+      badge: null,
+    },
+    {
+      href: '/parties',
+      label: t('parties', 'Parties'),
+      icon: Users,
       badge: null,
     },
     {

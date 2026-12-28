@@ -212,46 +212,40 @@ export default function OrdersPage() {
             + New Bill / DC
           </Link>
           <Link
-            href="/money"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition hover:border-[#C85A32]/40 hover:bg-[#FBF1EC]"
-          >
-            Money &amp; Galla
-          </Link>
-          <Link
-            href="/history?tab=quotes&new=1"
+            href="/sales"
             className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#F0D2C5] bg-[#FBF1EC] px-3.5 py-2 text-xs font-bold text-[#C85A32] transition hover:bg-[#F6E4DC]"
           >
-            + New Quote
+            Sales &amp; Quotes
           </Link>
           <Link
-            href="/history"
+            href="/purchase"
             className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition hover:border-[#C85A32]/40 hover:bg-[#FBF1EC]"
           >
-            History &amp; E-Way
-          </Link>
-          <Link
-            href="/parties"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition hover:border-[#C85A32]/40 hover:bg-[#FBF1EC]"
-          >
-            Parties &amp; CRM
+            Purchase &amp; PO
           </Link>
           <Link
             href="/stock"
             className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition hover:border-[#C85A32]/40 hover:bg-[#FBF1EC]"
           >
-            Stock &amp; Purchase
+            Stock &amp; Godowns
           </Link>
           <Link
-            href="/returns"
+            href="/money"
             className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition hover:border-[#C85A32]/40 hover:bg-[#FBF1EC]"
           >
-            Returns
+            Money &amp; Khata
           </Link>
           <Link
-            href="/settings"
+            href="/reports"
             className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition hover:border-[#C85A32]/40 hover:bg-[#FBF1EC]"
           >
-            CA &amp; Tally XML
+            GST &amp; Tally
+          </Link>
+          <Link
+            href="/parties"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E7E4DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition hover:border-[#C85A32]/40 hover:bg-[#FBF1EC]"
+          >
+            Parties
           </Link>
         </div>
       )}

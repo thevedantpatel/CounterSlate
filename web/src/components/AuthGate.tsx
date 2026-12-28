@@ -41,7 +41,22 @@ const PAGE_META: Record<string, { title: string; shortTitle: string; subtitle: s
   '/orders': {
     title: 'Counter',
     shortTitle: 'Counter',
-    subtitle: 'Incoming orders, drafts & dispatches ready for quick approval',
+    subtitle: 'Incoming WhatsApp AI orders, drafts & dispatches',
+  },
+  '/sales': {
+    title: 'Sales & Billing',
+    shortTitle: 'Sales',
+    subtitle: 'Quotes, Proforma, Sales Orders, Delivery Challans, GST Bills & Returns',
+  },
+  '/purchase': {
+    title: 'Purchase & Suppliers',
+    shortTitle: 'Purchase',
+    subtitle: 'Purchase Orders, Purchase Bills, Debit Notes & Supplier Payables',
+  },
+  '/reports': {
+    title: 'GST & Reports',
+    shortTitle: 'GST & Reports',
+    subtitle: 'GSTR-3B, Monthly P&L, GSTR-1, GSTR-2B Match & Tally Prime XML v2',
   },
   '/new-order': {
     title: 'New Order',
@@ -505,6 +520,20 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                     Returns &amp; Damage Log
                   </span>
                   <span className="text-xs text-slate-400">Good / Damaged →</span>
+                </Link>
+
+                <Link
+                  href="/reports"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex min-h-[48px] items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-slate-50/70 px-4 py-3 text-sm font-semibold text-slate-900"
+                >
+                  <span className="flex items-center gap-3">
+                    <FileSpreadsheet className="h-4 w-4 shrink-0 text-[#C85A32]" />
+                    GST &amp; Reports
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap text-xs text-slate-400">
+                    GSTR-3B, P&amp;L, Tally →
+                  </span>
                 </Link>
 
                 <Link

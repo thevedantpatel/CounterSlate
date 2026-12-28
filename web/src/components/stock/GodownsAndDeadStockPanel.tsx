@@ -284,27 +284,9 @@ export function GodownsAndDeadStockPanel() {
       <div className="flex items-center gap-2 flex-wrap">
         <button
           type="button"
-          onClick={() => setOpenSection((s) => (s === 'purchase' ? 'none' : 'purchase'))}
-          className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold ${
-            openSection === 'purchase' ? 'border-[#111827] bg-[#111827] text-white' : 'border-[#E7E4DC] bg-white text-[#111827]'
-          }`}
-        >
-          <ReceiptText className="w-3.5 h-3.5" /> + Add Purchase Bill
-        </button>
-        <button
-          type="button"
-          onClick={() => setOpenSection((s) => (s === 'po' ? 'none' : 'po'))}
-          className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold ${
-            openSection === 'po' ? 'border-[#C85A32] bg-[#FBF1EC] text-[#C85A32]' : 'border-[#E7E4DC] bg-white text-[#111827]'
-          }`}
-        >
-          <ClipboardList className="w-3.5 h-3.5" /> Purchase Orders ({pendingPos.length})
-        </button>
-        <button
-          type="button"
           onClick={() => setOpenSection((s) => (s === 'audit' ? 'none' : 'audit'))}
           className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold ${
-            openSection === 'audit' ? 'border-[#C85A32] bg-[#FBF1EC] text-[#C85A32]' : 'border-[#E7E4DC] bg-white text-[#111827]'
+            openSection === 'audit' ? 'border-[#111827] bg-[#111827] text-white' : 'border-[#E7E4DC] bg-white text-[#111827]'
           }`}
         >
           <SlidersHorizontal className="w-3.5 h-3.5" /> Stock Audit (+/-)
@@ -327,6 +309,12 @@ export function GodownsAndDeadStockPanel() {
         >
           <AlertTriangle className="w-3.5 h-3.5" /> Dead Stock ({deadItems.length})
         </button>
+        <a
+          href="/purchase"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#F0D2C5] bg-[#FBF1EC] px-3.5 py-1.5 text-xs font-semibold text-[#C85A32] hover:bg-[#F6E4DC]"
+        >
+          <ReceiptText className="w-3.5 h-3.5" /> Purchase Bills &amp; PO →
+        </a>
       </div>
 
       {openSection === 'godowns' && (

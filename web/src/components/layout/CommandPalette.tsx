@@ -27,13 +27,14 @@ interface CommandPaletteProps {
 
 const FEATURE_SHORTCUTS = [
   { label: 'New Direct Bill / DC', keywords: 'new order bill gst challan invoice', path: '/new-order', icon: PlusCircle },
-  { label: 'Instant Quotation Builder', keywords: 'quotation quote estimate proposal', path: '/history?tab=quotes&new=1', icon: History },
-  { label: 'Money, Galla & Expenses', keywords: 'money cash galla upi bank expense due receipt', path: '/money', icon: Wallet },
-  { label: 'Order History, Sales Orders & E-Way', keywords: 'history sales order eway einvoice lr', path: '/history', icon: History },
+  { label: 'Sales Hub (Quotes, PI, SO, Bills)', keywords: 'sales quotation quote proforma sales order history eway', path: '/sales', icon: History },
+  { label: 'Purchase Hub (PO, Bills, Payables)', keywords: 'purchase po supplier bill debit note payable', path: '/purchase', icon: Boxes },
+  { label: 'Money, Galla & Journal (JV)', keywords: 'money cash galla upi bank expense due receipt jv', path: '/money', icon: Wallet },
+  { label: 'GST & Reports (GSTR-3B, Tally XML)', keywords: 'reports gst gstr1 gstr2b gstr3b tally xml pnl profit', path: '/reports', icon: Settings },
   { label: 'Parties, Architects & CRM', keywords: 'parties customer dealer architect carpenter commission', path: '/parties', icon: Users },
-  { label: 'Stock, Godowns & Purchase Bills', keywords: 'stock batch shade godown purchase mrp dead stock', path: '/stock', icon: Boxes },
+  { label: 'Stock, Godowns & Stock Audit', keywords: 'stock batch shade godown mrp dead stock audit', path: '/stock', icon: Boxes },
   { label: 'Returns & Breakage Claims', keywords: 'returns damage breakage claim credit note', path: '/returns', icon: RotateCcw },
-  { label: 'Settings, Tally XML & GSTR-1', keywords: 'settings tally xml gstr1 gstr2b ca staff backup', path: '/settings', icon: Settings },
+  { label: 'Shop & Bill Settings', keywords: 'settings template logo staff language backup', path: '/settings', icon: Settings },
 ];
 
 export function CommandPalette({ open, onClose, items }: CommandPaletteProps) {
