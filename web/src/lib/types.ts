@@ -9,6 +9,7 @@ export interface ClientTemplateSettings {
   dc_godown_location?: string;
   dc_receiver_declaration?: string;
   auto_print_on_approve?: boolean;
+  allow_negative_stock?: boolean;
   [key: string]: unknown;
 }
 

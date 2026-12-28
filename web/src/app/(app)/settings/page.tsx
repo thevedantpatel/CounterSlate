@@ -26,6 +26,7 @@ interface TemplateSettingsState {
   show_hsn: boolean;
   show_shade: boolean;
   auto_print_on_approve: boolean;
+  allow_negative_stock: boolean;
   accent_color: string;
   dc_prefix: string;
   inv_prefix: string;
@@ -69,6 +70,7 @@ export default function SettingsTemplatePage() {
     show_hsn: true,
     show_shade: true,
     auto_print_on_approve: true,
+    allow_negative_stock: false,
     accent_color: '#4F46E5',
     dc_prefix: 'DC',
     inv_prefix: 'INV',
@@ -258,6 +260,51 @@ export default function SettingsTemplatePage() {
               <span
                 className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
                   settings.pricing_enabled ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-start justify-between gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5 transition hover:border-[#E6B8A2]">
+            <div>
+              <p className="text-xs font-bold text-slate-900">
+                Allow Negative Stock (Bill before Purchase Entry)
+              </p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                {settings.allow_negative_stock
+                  ? 'ON — Counter can issue DCs & GST Bills even when stock is 0 (deducts into negative until Purchase Bill is entered).'
+                  : 'OFF — Strict stock lock: blocks approving DCs/Bills if batch quantity is insufficient.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(settings.allow_negative_stock)}
+              onClick={async () => {
+                const next = !settings.allow_negative_stock;
+                setSettings((prev) => ({ ...prev, allow_negative_stock: next }));
+                try {
+                  await apiFetch('/settings/template', {
+                    method: 'PUT',
+                    body: JSON.stringify({ allow_negative_stock: next }),
+                  });
+                  await refreshProfile();
+                  showToast(
+                    next ? 'Allow Negative Stock turned ON' : 'Strict Stock Lock turned ON',
+                    next ? 'warning' : 'success'
+                  );
+                } catch {
+                  setSettings((prev) => ({ ...prev, allow_negative_stock: !next }));
+                  showToast('Could not update negative stock setting', 'error');
+                }
+              }}
+              className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition ${
+                settings.allow_negative_stock ? 'bg-amber-500' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                  settings.allow_negative_stock ? 'translate-x-6' : 'translate-x-1'
                 }`}
               />
             </button>

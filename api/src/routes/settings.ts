@@ -26,6 +26,7 @@ export interface TemplateSettings {
   show_hsn?: boolean;
   show_shade?: boolean;
   auto_print_on_approve?: boolean;
+  allow_negative_stock?: boolean;
   accent_color?: string;
   logo_path?: string | null;
   signature_path?: string | null;
@@ -52,6 +53,7 @@ export const DEFAULT_TEMPLATE_SETTINGS: Required<TemplateSettings> = {
   show_hsn: true,
   show_shade: true,
   auto_print_on_approve: false,
+  allow_negative_stock: false,
   accent_color: '#C85A32',
   logo_path: null,
   signature_path: null,
@@ -66,7 +68,7 @@ function sanitizePrefix(val: string | undefined, fallback: string): string {
   const clean = (val || '')
     .toUpperCase()
     .replace(/[^A-Z0-9-]/g, '')
-    .slice(0, 5);
+    .slice(0, 8);
   return clean || fallback;
 }
 
@@ -88,6 +90,7 @@ const updateTemplateSchema = z.object({
   show_hsn: z.boolean().optional(),
   show_shade: z.boolean().optional(),
   auto_print_on_approve: z.boolean().optional(),
+  allow_negative_stock: z.boolean().optional(),
   accent_color: z.string().max(20).optional(),
   dc_prefix: z.string().max(8).optional(),
   inv_prefix: z.string().max(8).optional(),
