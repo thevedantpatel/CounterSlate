@@ -10,6 +10,26 @@ function istToday(): string {
   return new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+interface JvEntry {
+  id?: string;
+  jv_number?: string;
+  date?: string;
+  debit_account?: string;
+  debit_party_id?: string | null;
+  credit_account?: string;
+  credit_party_id?: string | null;
+  amount?: number;
+  narration?: string;
+  created_at?: string;
+}
+
+async function readClientJvs(supabase: ReturnType<typeof getSupabaseAdmin>, clientId: string): Promise<JvEntry[]> {
+  if (!supabase) return [];
+  const { data } = await supabase.from('clients').select('template_settings').eq('id', clientId).maybeSingle();
+  const tpl = (data?.template_settings as Record<string, unknown> | null) || {};
+  return Array.isArray(tpl.journal_vouchers) ? (tpl.journal_vouchers as JvEntry[]) : [];
+}
+
 // GET /khata/outstandings?book=combined|gst|memo&bucket=all|overdue|0-15|16-30|31-60|60+
 khataRouter.get('/outstandings', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
   const supabase = getSupabaseAdmin()!;
@@ -25,7 +45,7 @@ khataRouter.get('/outstandings', requireStaffAuth, async (req: AuthedRequest, re
   const todayStr = istToday();
   const todayMs = new Date(`${todayStr}T00:00:00Z`).getTime();
 
-  const [docsRes, linksRes] = await Promise.all([
+  const [docsRes, linksRes, partiesRes, vchRes, jvs] = await Promise.all([
     supabase
       .from('documents')
       .select(
@@ -33,12 +53,24 @@ khataRouter.get('/outstandings', requireStaffAuth, async (req: AuthedRequest, re
       )
       .eq('client_id', clientId)
       .eq('status', 'approved')
-      .in('doc_type', ['invoice', 'challan'])
+      .in('doc_type', ['invoice', 'challan', 'return'])
       .order('created_at', { ascending: true }),
     supabase
       .from('dc_invoice_links')
       .select('dc_document_id, converted_amount')
       .eq('client_id', clientId),
+    supabase
+      .from('parties')
+      .select('id, name, phone, party_type, opening_balance, credit_days')
+      .eq('client_id', clientId)
+      .eq('is_active', true),
+    supabase
+      .from('vouchers')
+      .select('party_id, voucher_type, book_type, amount, approval_status')
+      .eq('client_id', clientId)
+      .eq('approval_status', 'approved')
+      .in('voucher_type', ['receipt', 'payment']),
+    readClientJvs(supabase, clientId),
   ]);
 
   if (isMissingSchemaError(docsRes.error) || isMissingSchemaError(linksRes.error)) {
@@ -76,22 +108,47 @@ khataRouter.get('/outstandings', requireStaffAuth, async (req: AuthedRequest, re
       party_name: string;
       party_phone: string | null;
       party_type: string | null;
+      opening_balance: number;
       gst_due: number;
       memo_due: number;
       total_due: number;
+      advance_credit: number;
+      net_due: number;
       overdue_due: number;
       bill_count: number;
       max_days_overdue: number;
     }
   >();
 
+  // Track net ledger balance per party (opening + docs - returns - receipts + payments + JVs)
+  const netLedgerByParty = new Map<string, number>();
+  const partyById = new Map<string, { id: string; name: string; phone: string | null; party_type: string | null; opening_balance: number }>();
+  for (const p of partiesRes.data || []) {
+    partyById.set(p.id, p);
+    const ob = book === 'combined' ? Number(p.opening_balance || 0) : 0;
+    if (p.party_type !== 'supplier') {
+      netLedgerByParty.set(p.id, ob);
+    }
+  }
+
   for (const doc of docsRes.data || []) {
-    const docBook: 'gst' | 'memo' = doc.book_type === 'memo' ? 'memo' : 'gst';
+    const docBook: 'gst' | 'memo' = doc.doc_type === 'challan' || doc.book_type === 'memo' ? 'memo' : 'gst';
     if (book !== 'combined' && docBook !== book) continue;
 
+    if (doc.doc_type === 'return') {
+      if (doc.party_id) {
+        netLedgerByParty.set(doc.party_id, (netLedgerByParty.get(doc.party_id) || 0) - Number(doc.total_amount || 0));
+      }
+      continue;
+    }
+
     const convertedAmt = doc.doc_type === 'challan' ? convertedByDc.get(doc.id) || 0 : 0;
-    const rawDue =
-      Number(doc.total_amount || 0) - Number(doc.paid_amount || 0) - convertedAmt;
+    const netDocAmt = Math.max(0, Number(doc.total_amount || 0) - convertedAmt);
+    if (doc.party_id) {
+      netLedgerByParty.set(doc.party_id, (netLedgerByParty.get(doc.party_id) || 0) + netDocAmt);
+    }
+
+    const rawDue = netDocAmt - Number(doc.paid_amount || 0);
     if (rawDue <= 0.01) continue;
 
     const partyObj = Array.isArray(doc.parties) ? doc.parties[0] : doc.parties;
@@ -138,9 +195,12 @@ khataRouter.get('/outstandings', requireStaffAuth, async (req: AuthedRequest, re
         party_name: partyObj?.name || 'Party',
         party_phone: partyObj?.phone || null,
         party_type: partyObj?.party_type || null,
+        opening_balance: Number(partyById.get(doc.party_id)?.opening_balance || 0),
         gst_due: 0,
         memo_due: 0,
         total_due: 0,
+        advance_credit: 0,
+        net_due: 0,
         overdue_due: 0,
         bill_count: 0,
         max_days_overdue: 0,
@@ -157,13 +217,129 @@ khataRouter.get('/outstandings', requireStaffAuth, async (req: AuthedRequest, re
     }
   }
 
-  const parties = Array.from(partyMap.values()).sort((a, b) => b.total_due - a.total_due);
+  // Apply vouchers & JVs to netLedgerByParty
+  if (!isMissingSchemaError(vchRes.error)) {
+    for (const v of vchRes.data || []) {
+      if (!v.party_id) continue;
+      const vBook = v.book_type === 'memo' ? 'memo' : 'gst';
+      if (book !== 'combined' && vBook !== book) continue;
+      const amt = Number(v.amount || 0);
+      if (v.voucher_type === 'receipt') {
+        netLedgerByParty.set(v.party_id, (netLedgerByParty.get(v.party_id) || 0) - amt);
+      } else if (v.voucher_type === 'payment') {
+        netLedgerByParty.set(v.party_id, (netLedgerByParty.get(v.party_id) || 0) + amt);
+      }
+    }
+  }
+
+  if (book !== 'memo') {
+    for (const jv of jvs) {
+      const amt = Number(jv.amount || 0);
+      if (amt <= 0) continue;
+      const dName = String(jv.debit_account || '').trim().toLowerCase();
+      const cName = String(jv.credit_account || '').trim().toLowerCase();
+      for (const p of partyById.values()) {
+        if (p.party_type === 'supplier') continue;
+        const pLower = p.name.trim().toLowerCase();
+        if (jv.debit_party_id === p.id || (!jv.debit_party_id && dName === pLower)) {
+          netLedgerByParty.set(p.id, (netLedgerByParty.get(p.id) || 0) + amt);
+        }
+        if (jv.credit_party_id === p.id || (!jv.credit_party_id && cName === pLower)) {
+          netLedgerByParty.set(p.id, (netLedgerByParty.get(p.id) || 0) - amt);
+        }
+      }
+    }
+  }
+
+  // Reconcile imported opening_balance & unallocated advances per customer party
+  let totalAdvances = 0;
+  for (const p of partyById.values()) {
+    if (p.party_type === 'supplier') continue;
+    const netBal = Math.round((netLedgerByParty.get(p.id) || 0) * 100) / 100;
+    const existing = partyMap.get(p.id);
+    const billDueSum = existing ? existing.total_due : 0;
+
+    // If netBal > billDueSum (e.g. imported opening balance not covered by bills), add Opening Balance row
+    const unbilledOpening = Math.round((netBal - billDueSum) * 100) / 100;
+    if (book === 'combined' && unbilledOpening > 0.01 && (bucketFilter === 'all' || bucketFilter === 'current')) {
+      buckets.current = Math.round((buckets.current + unbilledOpening) * 100) / 100;
+      buckets.total = Math.round((buckets.total + unbilledOpening) * 100) / 100;
+      billRows.push({
+        id: `opening-${p.id}`,
+        doc_number: 'OPENING',
+        doc_type: 'opening_balance',
+        book_type: 'gst',
+        party_id: p.id,
+        party_name: p.name,
+        party_phone: p.phone,
+        total_amount: Number(p.opening_balance || unbilledOpening),
+        paid_amount: Math.max(0, Number(p.opening_balance || 0) - unbilledOpening),
+        converted_amount: 0,
+        balance_due: unbilledOpening,
+        due_date: todayStr,
+        days_overdue: 0,
+        aging_bucket: 'current',
+        created_at: `${todayStr}T00:00:00Z`,
+      });
+      const prevP = existing || {
+        party_id: p.id,
+        party_name: p.name,
+        party_phone: p.phone,
+        party_type: p.party_type,
+        opening_balance: Number(p.opening_balance || 0),
+        gst_due: 0,
+        memo_due: 0,
+        total_due: 0,
+        advance_credit: 0,
+        net_due: 0,
+        overdue_due: 0,
+        bill_count: 0,
+        max_days_overdue: 0,
+      };
+      prevP.gst_due = Math.round((prevP.gst_due + unbilledOpening) * 100) / 100;
+      prevP.total_due = Math.round((prevP.total_due + unbilledOpening) * 100) / 100;
+      prevP.net_due = netBal;
+      partyMap.set(p.id, prevP);
+    } else if (existing) {
+      existing.net_due = netBal;
+      if (netBal < existing.total_due - 0.01) {
+        existing.advance_credit = Math.round((existing.total_due - Math.max(0, netBal)) * 100) / 100;
+      }
+      if (netBal < -0.01) {
+        existing.advance_credit = Math.round(Math.abs(netBal) * 100) / 100;
+        totalAdvances = Math.round((totalAdvances + existing.advance_credit) * 100) / 100;
+      }
+      partyMap.set(p.id, existing);
+    } else if (netBal < -0.01 && bucketFilter === 'all') {
+      // Customer has pure advance credit with 0 unpaid bills
+      const adv = Math.round(Math.abs(netBal) * 100) / 100;
+      totalAdvances = Math.round((totalAdvances + adv) * 100) / 100;
+      partyMap.set(p.id, {
+        party_id: p.id,
+        party_name: p.name,
+        party_phone: p.phone,
+        party_type: p.party_type,
+        opening_balance: Number(p.opening_balance || 0),
+        gst_due: 0,
+        memo_due: 0,
+        total_due: 0,
+        advance_credit: adv,
+        net_due: netBal,
+        overdue_due: 0,
+        bill_count: 0,
+        max_days_overdue: 0,
+      });
+    }
+  }
+
+  const parties = Array.from(partyMap.values()).sort((a, b) => b.net_due - a.net_due);
 
   res.json({
     ok: true,
     book,
     today: todayStr,
     buckets,
+    totalAdvances,
     bills: billRows,
     parties,
   });
@@ -299,7 +475,7 @@ khataRouter.get('/party/:partyId', requireStaffAuth, async (req: AuthedRequest, 
   const fromDate = String(req.query.from || '');
   const toDate = String(req.query.to || '');
 
-  const [partyRes, docsRes, vchRes, linksRes] = await Promise.all([
+  const [partyRes, docsRes, vchRes, linksRes, jvs] = await Promise.all([
     supabase.from('parties').select('*').eq('id', partyId).eq('client_id', clientId).maybeSingle(),
     supabase
       .from('documents')
@@ -319,6 +495,7 @@ khataRouter.get('/party/:partyId', requireStaffAuth, async (req: AuthedRequest, 
       .from('dc_invoice_links')
       .select('dc_document_id, invoice_document_id, converted_amount, created_at')
       .eq('client_id', clientId),
+    readClientJvs(supabase, clientId),
   ]);
 
   if (!partyRes.data) {
@@ -437,6 +614,40 @@ khataRouter.get('/party/:partyId', requireStaffAuth, async (req: AuthedRequest, 
     });
   }
 
+  const partyNameLower = String(partyRes.data.name || '').trim().toLowerCase();
+  let jvNetDelta = 0;
+  if (book !== 'memo') {
+    for (const jv of jvs) {
+      const amt = Number(jv.amount || 0);
+      if (amt <= 0) continue;
+      const isDr = jv.debit_party_id === partyId || (!jv.debit_party_id && String(jv.debit_account || '').trim().toLowerCase() === partyNameLower);
+      const isCr = jv.credit_party_id === partyId || (!jv.credit_party_id && String(jv.credit_account || '').trim().toLowerCase() === partyNameLower);
+      if (!isDr && !isCr) continue;
+      const jDate = String(jv.date || jv.created_at || istToday()).slice(0, 10);
+      if (isDr) jvNetDelta += amt;
+      if (isCr) jvNetDelta -= amt;
+      if (fromDate && jDate < fromDate) continue;
+      if (toDate && jDate > toDate) continue;
+      lines.push({
+        date: jDate,
+        ref_type: 'journal_voucher',
+        ref_number: jv.jv_number || 'JV',
+        book_type: 'gst',
+        narration: jv.narration || `JV (${jv.debit_account} → ${jv.credit_account})`,
+        debit: isDr ? amt : 0,
+        credit: isCr ? amt : 0,
+        running_balance: 0,
+        sort_ts: String(jv.created_at || `${jDate}T12:00:00Z`),
+      });
+    }
+  }
+
+  const adjustedSummary = {
+    ...summary,
+    gstDue: Math.round((summary.gstDue + jvNetDelta) * 100) / 100,
+    combinedDue: Math.round((summary.combinedDue + jvNetDelta) * 100) / 100,
+  };
+
   lines.sort((a, b) => a.sort_ts.localeCompare(b.sort_ts));
 
   let bal = book === 'combined' ? Number(partyRes.data.opening_balance || 0) : 0;
@@ -451,7 +662,7 @@ khataRouter.get('/party/:partyId', requireStaffAuth, async (req: AuthedRequest, 
     book,
     openingBalance: book === 'combined' ? Number(partyRes.data.opening_balance || 0) : 0,
     closingBalance: bal,
-    summary,
+    summary: adjustedSummary,
     entries: lines,
   });
 });
@@ -470,7 +681,7 @@ khataRouter.get('/party/:partyId/pdf', requireStaffAuth, async (req: AuthedReque
         ? requestedBook
         : 'combined';
 
-  const [clientRes, partyRes, docsRes, vchRes, dcLinksRes] = await Promise.all([
+  const [clientRes, partyRes, docsRes, vchRes, dcLinksRes, jvs] = await Promise.all([
     supabase.from('clients').select('business_name, city, gstin').eq('id', clientId).maybeSingle(),
     supabase.from('parties').select('*').eq('id', partyId).eq('client_id', clientId).maybeSingle(),
     supabase
@@ -491,6 +702,7 @@ khataRouter.get('/party/:partyId/pdf', requireStaffAuth, async (req: AuthedReque
       .from('dc_invoice_links')
       .select('dc_document_id, converted_amount')
       .eq('client_id', clientId),
+    readClientJvs(supabase, clientId),
   ]);
 
   if (!partyRes.data) {
@@ -548,6 +760,27 @@ khataRouter.get('/party/:partyId/pdf', requireStaffAuth, async (req: AuthedReque
         credit: v.voucher_type === 'receipt' ? amt : 0,
         running_balance: 0,
         ts: `${String(v.voucher_date).slice(0, 10)}T12:00:00Z`,
+      });
+    }
+  }
+
+  if (book !== 'memo') {
+    const pLower = String(partyRes.data.name || '').trim().toLowerCase();
+    for (const jv of jvs) {
+      const amt = Number(jv.amount || 0);
+      if (amt <= 0) continue;
+      const isDr = jv.debit_party_id === partyId || (!jv.debit_party_id && String(jv.debit_account || '').trim().toLowerCase() === pLower);
+      const isCr = jv.credit_party_id === partyId || (!jv.credit_party_id && String(jv.credit_account || '').trim().toLowerCase() === pLower);
+      if (!isDr && !isCr) continue;
+      const jDate = String(jv.date || jv.created_at || istToday()).slice(0, 10);
+      lines.push({
+        date: jDate,
+        ref_number: jv.jv_number || 'JV',
+        narration: jv.narration || `JV (${jv.debit_account} -> ${jv.credit_account})`,
+        debit: isDr ? amt : 0,
+        credit: isCr ? amt : 0,
+        running_balance: 0,
+        ts: String(jv.created_at || `${jDate}T12:00:00Z`),
       });
     }
   }

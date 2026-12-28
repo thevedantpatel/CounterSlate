@@ -85,8 +85,8 @@ exportsRouter.get('/tally', requireStaffAuth, async (req: AuthedRequest, res: Re
     const { buildTallyXmlV2 } = await import('../services/tallyXmlV2');
     const { isMissingSchemaError } = await import('../lib/dbErrors');
 
-    const [clientRes, gstDocsRes, gstVouchersRes] = await Promise.all([
-      supabase.from('clients').select('business_name').eq('id', clientId).maybeSingle(),
+    const [clientRes, gstDocsRes, gstVouchersRes, purchaseRes] = await Promise.all([
+      supabase.from('clients').select('business_name, template_settings').eq('id', clientId).maybeSingle(),
       (() => {
         let q = supabase
           .from('documents')
@@ -111,6 +111,16 @@ exportsRouter.get('/tally', requireStaffAuth, async (req: AuthedRequest, res: Re
           .order('voucher_date', { ascending: true });
         if (fromDate) q = q.gte('voucher_date', fromDate);
         if (toDate) q = q.lte('voucher_date', toDate);
+        return q;
+      })(),
+      (() => {
+        let q = supabase
+          .from('purchase_bills')
+          .select('supplier_inv_no, bill_date, supplier_name, taxable_amount, cgst_amount, sgst_amount, igst_amount, total_amount')
+          .eq('client_id', clientId)
+          .order('bill_date', { ascending: true });
+        if (fromDate) q = q.gte('bill_date', fromDate);
+        if (toDate) q = q.lte('bill_date', toDate);
         return q;
       })(),
     ]);
@@ -170,10 +180,52 @@ exportsRouter.get('/tally', requireStaffAuth, async (req: AuthedRequest, res: Re
           };
         });
 
+    const purchasesForXml = isMissingSchemaError(purchaseRes.error)
+      ? []
+      : (purchaseRes.data || []).map((pb) => ({
+          bill_number: pb.supplier_inv_no || 'PUR',
+          bill_date: String(pb.bill_date || '').slice(0, 10),
+          supplier_name: pb.supplier_name || 'Supplier',
+          taxable_amount: Number(pb.taxable_amount || 0),
+          cgst_amount: Number(pb.cgst_amount || 0),
+          sgst_amount: Number(pb.sgst_amount || 0),
+          igst_amount: Number(pb.igst_amount || 0),
+          total_amount: Number(pb.total_amount || 0),
+        }));
+
+    const tplObj = (clientRes.data?.template_settings as Record<string, unknown> | null) || {};
+    const rawJvs = Array.isArray(tplObj.journal_vouchers)
+      ? (tplObj.journal_vouchers as Array<{
+          jv_number?: string;
+          date?: string;
+          debit_account?: string;
+          credit_account?: string;
+          amount?: number;
+          narration?: string;
+        }>)
+      : [];
+    const jvsForXml = rawJvs
+      .filter((jv) => {
+        const d = String(jv.date || '').slice(0, 10);
+        if (fromDate && d && d < fromDate) return false;
+        if (toDate && d && d > toDate) return false;
+        return Number(jv.amount || 0) > 0 && jv.debit_account && jv.credit_account;
+      })
+      .map((jv) => ({
+        jv_number: jv.jv_number || 'JV',
+        date: String(jv.date || '').slice(0, 10),
+        debit_account: String(jv.debit_account),
+        credit_account: String(jv.credit_account),
+        amount: Number(jv.amount || 0),
+        narration: jv.narration || null,
+      }));
+
     const built = buildTallyXmlV2({
       companyName: clientRes.data?.business_name || 'CounterSlate Business',
       docs: docsForXml,
       vouchers: vouchersForXml,
+      purchases: purchasesForXml,
+      journalVouchers: jvsForXml,
     });
 
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');

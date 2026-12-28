@@ -55,6 +55,15 @@ export interface TallyPurchaseInput {
   total_amount: number;
 }
 
+export interface TallyJournalInput {
+  jv_number: string;
+  date: string;
+  debit_account: string;
+  credit_account: string;
+  amount: number;
+  narration?: string | null;
+}
+
 interface LedgerLine {
   ledgerName: string;
   isDeemedPositive: 'Yes' | 'No';
@@ -98,7 +107,7 @@ ${linesXml}
 
 /**
  * Generates Tally Prime XML v2 containing STRICTLY book_type = 'gst' vouchers
- * (Sales, Credit Note, Receipt, Payment, Purchase). Every voucher is asserted
+ * (Sales, Credit Note, Receipt, Payment, Purchase, Journal). Every voucher is asserted
  * to satisfy SUM(amounts) === 0.00.
  */
 export function buildTallyXmlV2(params: {
@@ -106,6 +115,7 @@ export function buildTallyXmlV2(params: {
   docs: TallyDocInput[];
   vouchers: TallyVoucherInput[];
   purchases?: TallyPurchaseInput[];
+  journalVouchers?: TallyJournalInput[];
 }): { xml: string; voucherCount: number; skippedMemoCount: number } {
   const blocks: string[] = [];
   const ledgerParents = new Map<string, string>();
@@ -268,6 +278,26 @@ export function buildTallyXmlV2(params: {
           ...(igst > 0 ? [{ ledgerName: 'IGST Input', isDeemedPositive: 'Yes' as const, amount: -igst }] : []),
           ...(Math.abs(roundOff) >= 0.01 ? [{ ledgerName: 'Round Off', isDeemedPositive: roundOff > 0 ? 'Yes' as const : 'No' as const, amount: -roundOff }] : []),
           { ledgerName: p.supplier_name, isDeemedPositive: 'No', amount: total },
+        ],
+      })
+    );
+  }
+
+  for (const jv of params.journalVouchers || []) {
+    const amt = r2(Number(jv.amount || 0));
+    if (amt <= 0 || !jv.debit_account || !jv.credit_account) continue;
+    registerLedger(jv.debit_account, 'Indirect Expenses');
+    registerLedger(jv.credit_account, 'Indirect Incomes');
+    blocks.push(
+      renderVoucherBlock({
+        vchType: 'Journal',
+        date: jv.date,
+        voucherNumber: jv.jv_number,
+        partyLedgerName: jv.debit_account,
+        narration: jv.narration || 'Journal Adjustment',
+        lines: [
+          { ledgerName: jv.debit_account, isDeemedPositive: 'Yes', amount: -amt },
+          { ledgerName: jv.credit_account, isDeemedPositive: 'No', amount: amt },
         ],
       })
     );

@@ -114,12 +114,20 @@ export function OutstandingsPanel({ book }: { book: 'combined' | 'gst' | 'memo' 
           {(data?.parties || []).length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">All clear — no pending receivables in this bucket.</div>
           ) : (
-            data!.parties.map((p) => (
+            data!.parties.map((p) => {
+              const adv = Number(p.advance_credit || 0);
+              const displayDue = typeof p.net_due === 'number' ? p.net_due : p.total_due;
+              return (
               <div key={p.party_id} className="p-4 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="font-semibold text-[#111827] truncate">{p.party_name}</div>
                   <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
                     <span>{p.bill_count} open bill{p.bill_count === 1 ? '' : 's'}</span>
+                    {adv > 0.01 && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium">
+                        {formatINR(adv)} advance credit
+                      </span>
+                    )}
                     {p.max_days_overdue > 0 && (
                       <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 font-medium">
                         {p.max_days_overdue}d overdue
@@ -133,7 +141,9 @@ export function OutstandingsPanel({ book }: { book: 'combined' | 'gst' | 'memo' 
                   </div>
                 </div>
                 <div className="text-right shrink-0">
-                  <div className="font-bold text-[#111827]">{formatINR(p.total_due)}</div>
+                  <div className={`font-bold ${displayDue < 0 ? 'text-emerald-700' : 'text-[#111827]'}`}>
+                    {displayDue < 0 ? `${formatINR(Math.abs(displayDue))} Cr` : formatINR(displayDue)}
+                  </div>
                   {book === 'combined' && (
                     <div className="text-[11px] text-slate-500">
                       GST {formatINR(p.gst_due)} · Memo {formatINR(p.memo_due)}
@@ -141,7 +151,8 @@ export function OutstandingsPanel({ book }: { book: 'combined' | 'gst' | 'memo' 
                   )}
                 </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
       ) : (

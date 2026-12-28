@@ -55,10 +55,12 @@ export default function PurchaseHubPage() {
   const [pos, setPos] = useState<PurchaseOrderRow[]>([]);
   const [debitNotes, setDebitNotes] = useState<DebitNoteRow[]>([]);
   const [catalogItems, setCatalogItems] = useState<ClientItem[]>([]);
+  const [suppliersList, setSuppliersList] = useState<Array<{ id: string; name: string; gstin?: string | null; party_type?: string | null }>>([]);
   const [loading, setLoading] = useState(true);
 
   // Unified Purchase Bill form
   const [billFormOpen, setBillFormOpen] = useState(false);
+  const [supPartyId, setSupPartyId] = useState('');
   const [supName, setSupName] = useState('');
   const [supGstin, setSupGstin] = useState('');
   const [supInv, setSupInv] = useState('');
@@ -109,6 +111,17 @@ export default function PurchaseHubPage() {
             .limit(250)
             .then(({ data }) => setCatalogItems((data || []) as ClientItem[]))
         : Promise.resolve(),
+      supabase
+        ? supabase
+            .from('parties')
+            .select('id, name, gstin, party_type')
+            .eq('client_id', staff.client_id)
+            .eq('is_active', true)
+            .in('party_type', ['supplier', 'both'])
+            .order('name')
+            .limit(200)
+            .then(({ data }) => setSuppliersList((data || []) as Array<{ id: string; name: string; gstin?: string | null; party_type?: string | null }>))
+        : Promise.resolve(),
     ]);
     setLoading(false);
   }, [staff.client_id]);
@@ -146,6 +159,7 @@ export default function PurchaseHubPage() {
       const res = await apiFetch<{ stockAddedCount?: number }>('/ops/purchases', {
         method: 'POST',
         body: JSON.stringify({
+          supplier_party_id: supPartyId || undefined,
           supplier_name: supName.trim(),
           supplier_gstin: supGstin.trim() || null,
           supplier_inv_no: supInv.trim(),
@@ -164,6 +178,7 @@ export default function PurchaseHubPage() {
         `Saved Purchase ${supInv}${res.stockAddedCount ? ` · +${res.stockAddedCount} SKU stock added!` : ''}`,
         'success'
       );
+      setSupPartyId('');
       setSupName('');
       setSupGstin('');
       setSupInv('');
@@ -328,8 +343,33 @@ export default function PurchaseHubPage() {
                 </div>
               </div>
 
+              {suppliersList.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={supPartyId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setSupPartyId(id);
+                      const found = suppliersList.find((s) => s.id === id);
+                      if (found) {
+                        setSupName(found.name);
+                        setSupGstin(found.gstin || '');
+                      }
+                    }}
+                    className="w-full sm:w-auto rounded-xl border border-[#E7E4DC] bg-white px-3 py-2 text-xs font-medium text-[#111827]"
+                  >
+                    <option value="">Pick saved Supplier (Sundry Creditor) or type below…</option>
+                    {suppliersList.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} {s.gstin ? `(${s.gstin})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <input required placeholder="Supplier Name *" value={supName} onChange={(e) => setSupName(e.target.value)} className="rounded-xl border border-[#E7E4DC] bg-white px-3 py-2 text-xs" />
+                <input required placeholder="Supplier Name *" value={supName} onChange={(e) => { setSupName(e.target.value); if (supPartyId) setSupPartyId(''); }} className="rounded-xl border border-[#E7E4DC] bg-white px-3 py-2 text-xs" />
                 <input placeholder="Supplier GSTIN (auto IGST)" value={supGstin} onChange={(e) => setSupGstin(e.target.value)} className="rounded-xl border border-[#E7E4DC] bg-white px-3 py-2 text-xs uppercase" />
                 <input required placeholder="Supplier Bill No. *" value={supInv} onChange={(e) => setSupInv(e.target.value)} className="rounded-xl border border-[#E7E4DC] bg-white px-3 py-2 text-xs" />
               </div>

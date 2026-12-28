@@ -1173,6 +1173,19 @@ phase4Router.post('/stock-adjust', requireStaffAuth, async (req: AuthedRequest, 
 });
 
 // ── SUPPLIER PAYABLES ("TO PAY SUPPLIERS") ─────────────────────────────────────
+interface SupplierPayableAcc {
+  supplier_key: string;
+  supplier_name: string;
+  supplier_party_id: string | null;
+  opening_balance: number;
+  billed: number;
+  debit_notes: number;
+  paid: number;
+  jv_adjustment: number;
+  balance_payable: number;
+  bill_count: number;
+}
+
 phase4Router.get('/payables', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
   if (req.staff!.role === 'godown') {
     res.status(403).json({ error: 'Restricted' });
@@ -1180,7 +1193,7 @@ phase4Router.get('/payables', requireStaffAuth, async (req: AuthedRequest, res: 
   }
   const supabase = getSupabaseAdmin()!;
   const { clientId } = req.staff!;
-  const [{ data: bills }, { data: payouts }, { tpl }] = await Promise.all([
+  const [{ data: bills }, { data: payouts }, { data: supplierParties }, { tpl }] = await Promise.all([
     supabase.from('purchase_bills').select('*').eq('client_id', clientId),
     supabase
       .from('vouchers')
@@ -1188,37 +1201,66 @@ phase4Router.get('/payables', requireStaffAuth, async (req: AuthedRequest, res: 
       .eq('client_id', clientId)
       .eq('voucher_type', 'payment')
       .eq('approval_status', 'approved'),
+    supabase
+      .from('parties')
+      .select('id, name, party_type, opening_balance')
+      .eq('client_id', clientId)
+      .eq('is_active', true)
+      .in('party_type', ['supplier', 'both']),
     readTplSettings(supabase, clientId),
   ]);
 
   const debitNotes = Array.isArray(tpl.debit_notes)
     ? (tpl.debit_notes as Array<{ supplier_name?: string; supplier_party_id?: string | null; amount?: number }>)
     : [];
+  const jvs = Array.isArray(tpl.journal_vouchers)
+    ? (tpl.journal_vouchers as Array<{
+        debit_account?: string;
+        debit_party_id?: string | null;
+        credit_account?: string;
+        credit_party_id?: string | null;
+        amount?: number;
+      }>)
+    : [];
 
-  const map = new Map<
-    string,
-    {
-      supplier_name: string;
-      supplier_party_id: string | null;
-      billed: number;
-      debit_notes: number;
-      paid: number;
-      balance_payable: number;
-      bill_count: number;
-    }
-  >();
-
+  const map = new Map<string, SupplierPayableAcc>();
   const normKey = (name?: string | null, pid?: string | null) =>
     pid ? `id:${pid}` : `name:${String(name || 'Supplier').trim().toLowerCase()}`;
 
+  // Seed with supplier parties (so imported supplier opening_balance shows up even with 0 purchase bills)
+  const partyIdByName = new Map<string, string>();
+  for (const sp of supplierParties || []) {
+    partyIdByName.set(sp.name.trim().toLowerCase(), sp.id);
+    const ob = Number(sp.opening_balance || 0);
+    if (Math.abs(ob) > 0.01) {
+      const k = normKey(sp.name, sp.id);
+      map.set(k, {
+        supplier_key: k,
+        supplier_name: sp.name,
+        supplier_party_id: sp.id,
+        opening_balance: ob,
+        billed: 0,
+        debit_notes: 0,
+        paid: 0,
+        jv_adjustment: 0,
+        balance_payable: 0,
+        bill_count: 0,
+      });
+    }
+  }
+
   for (const b of bills || []) {
-    const k = normKey(b.supplier_name, b.supplier_party_id);
+    const pid = b.supplier_party_id || partyIdByName.get(String(b.supplier_name || '').trim().toLowerCase()) || null;
+    const k = normKey(b.supplier_name, pid);
     const cur = map.get(k) || {
+      supplier_key: k,
       supplier_name: b.supplier_name,
-      supplier_party_id: b.supplier_party_id || null,
+      supplier_party_id: pid,
+      opening_balance: 0,
       billed: 0,
       debit_notes: 0,
       paid: 0,
+      jv_adjustment: 0,
       balance_payable: 0,
       bill_count: 0,
     };
@@ -1228,7 +1270,8 @@ phase4Router.get('/payables', requireStaffAuth, async (req: AuthedRequest, res: 
   }
 
   for (const dn of debitNotes) {
-    const k = normKey(dn.supplier_name, dn.supplier_party_id);
+    const pid = dn.supplier_party_id || partyIdByName.get(String(dn.supplier_name || '').trim().toLowerCase()) || null;
+    const k = normKey(dn.supplier_name, pid);
     const cur = map.get(k);
     if (cur) cur.debit_notes += Number(dn.amount || 0);
   }
@@ -1236,7 +1279,6 @@ phase4Router.get('/payables', requireStaffAuth, async (req: AuthedRequest, res: 
   for (const p of payouts || []) {
     const partyObj = Array.isArray(p.parties) ? p.parties[0] : p.parties;
     const pname = (partyObj as { name?: string } | null)?.name || '';
-    // Match either by party_id or supplier name
     for (const [k, cur] of map.entries()) {
       if ((p.party_id && cur.supplier_party_id === p.party_id) || (pname && cur.supplier_name.toLowerCase() === pname.toLowerCase())) {
         cur.paid += Number(p.amount || 0);
@@ -1246,18 +1288,234 @@ phase4Router.get('/payables', requireStaffAuth, async (req: AuthedRequest, res: 
     }
   }
 
+  // Apply JVs to suppliers: Crediting a supplier increases payable (+), Debiting a supplier reduces payable (-)
+  for (const jv of jvs) {
+    const amt = Number(jv.amount || 0);
+    if (amt <= 0) continue;
+    const dName = String(jv.debit_account || '').trim().toLowerCase();
+    const cName = String(jv.credit_account || '').trim().toLowerCase();
+    for (const [k, cur] of map.entries()) {
+      const sName = cur.supplier_name.trim().toLowerCase();
+      if (
+        (jv.credit_party_id && cur.supplier_party_id === jv.credit_party_id) ||
+        (!jv.credit_party_id && cName === sName)
+      ) {
+        cur.jv_adjustment += amt;
+        map.set(k, cur);
+      }
+      if (
+        (jv.debit_party_id && cur.supplier_party_id === jv.debit_party_id) ||
+        (!jv.debit_party_id && dName === sName)
+      ) {
+        cur.jv_adjustment -= amt;
+        map.set(k, cur);
+      }
+    }
+  }
+
   const suppliers = Array.from(map.values())
     .map((s) => ({
       ...s,
+      opening_balance: Math.round(s.opening_balance * 100) / 100,
       billed: Math.round(s.billed * 100) / 100,
       debit_notes: Math.round(s.debit_notes * 100) / 100,
       paid: Math.round(s.paid * 100) / 100,
-      balance_payable: Math.max(0, Math.round((s.billed - s.debit_notes - s.paid) * 100) / 100),
+      jv_adjustment: Math.round(s.jv_adjustment * 100) / 100,
+      balance_payable: Math.max(
+        0,
+        Math.round((s.opening_balance + s.billed - s.debit_notes - s.paid + s.jv_adjustment) * 100) / 100
+      ),
     }))
     .sort((a, b) => b.balance_payable - a.balance_payable);
 
   const totalPayable = Math.round(suppliers.reduce((s, r) => s + r.balance_payable, 0) * 100) / 100;
   res.json({ ok: true, totalPayable, suppliers });
+});
+
+async function buildSupplierStatement(
+  supabase: NonNullable<ReturnType<typeof getSupabaseAdmin>>,
+  clientId: string,
+  supplierNameParam: string,
+  supplierPartyIdParam?: string | null
+) {
+  const targetName = supplierNameParam.trim();
+  const targetLower = targetName.toLowerCase();
+
+  const [{ data: party }, { data: bills }, { data: payouts }, { tpl }] = await Promise.all([
+    supplierPartyIdParam
+      ? supabase.from('parties').select('*').eq('client_id', clientId).eq('id', supplierPartyIdParam).maybeSingle()
+      : supabase.from('parties').select('*').eq('client_id', clientId).ilike('name', targetName).maybeSingle(),
+    supabase.from('purchase_bills').select('*').eq('client_id', clientId).order('bill_date', { ascending: true }),
+    supabase
+      .from('vouchers')
+      .select('voucher_number, voucher_date, payment_mode, amount, narration, party_id, created_at, parties(name)')
+      .eq('client_id', clientId)
+      .eq('voucher_type', 'payment')
+      .eq('approval_status', 'approved')
+      .order('voucher_date', { ascending: true }),
+    readTplSettings(supabase, clientId),
+  ]);
+
+  const pid = supplierPartyIdParam || party?.id || null;
+  const displayName = party?.name || targetName || 'Supplier';
+  const openingBalance = Number(party?.opening_balance || 0);
+
+  const entries: Array<{
+    date: string;
+    ref_number: string;
+    narration: string;
+    debit: number;
+    credit: number;
+    running_balance: number;
+    ts: string;
+  }> = [];
+
+  for (const b of bills || []) {
+    const match =
+      (pid && b.supplier_party_id === pid) ||
+      String(b.supplier_name || '').trim().toLowerCase() === displayName.trim().toLowerCase();
+    if (!match) continue;
+    const bDate = String(b.bill_date || b.created_at || istToday()).slice(0, 10);
+    entries.push({
+      date: bDate,
+      ref_number: b.supplier_inv_no || 'PUR',
+      narration: `Purchase Bill (${b.supplier_inv_no || 'Bill'})`,
+      debit: 0,
+      credit: Number(b.total_amount || 0),
+      running_balance: 0,
+      ts: String(b.created_at || `${bDate}T10:00:00Z`),
+    });
+  }
+
+  const debitNotes = Array.isArray(tpl.debit_notes)
+    ? (tpl.debit_notes as Array<{ dn_number?: string; supplier_name?: string; supplier_party_id?: string | null; amount?: number; reason?: string; date?: string; created_at?: string }>)
+    : [];
+  for (const dn of debitNotes) {
+    const match =
+      (pid && dn.supplier_party_id === pid) ||
+      String(dn.supplier_name || '').trim().toLowerCase() === displayName.trim().toLowerCase();
+    if (!match) continue;
+    const dDate = String(dn.date || dn.created_at || istToday()).slice(0, 10);
+    entries.push({
+      date: dDate,
+      ref_number: dn.dn_number || 'DN',
+      narration: dn.reason || 'Purchase Return / Debit Note',
+      debit: Number(dn.amount || 0),
+      credit: 0,
+      running_balance: 0,
+      ts: String(dn.created_at || `${dDate}T11:00:00Z`),
+    });
+  }
+
+  for (const p of payouts || []) {
+    const partyObj = Array.isArray(p.parties) ? p.parties[0] : p.parties;
+    const pname = String((partyObj as { name?: string } | null)?.name || '').trim().toLowerCase();
+    const match = (pid && p.party_id === pid) || pname === displayName.trim().toLowerCase() || pname === targetLower;
+    if (!match) continue;
+    const pDate = String(p.voucher_date || p.created_at || istToday()).slice(0, 10);
+    entries.push({
+      date: pDate,
+      ref_number: p.voucher_number || 'PAY',
+      narration: p.narration || `Payment (${String(p.payment_mode || '').toUpperCase()})`,
+      debit: Number(p.amount || 0),
+      credit: 0,
+      running_balance: 0,
+      ts: `${pDate}T12:00:00Z`,
+    });
+  }
+
+  const jvs = Array.isArray(tpl.journal_vouchers)
+    ? (tpl.journal_vouchers as Array<{
+        jv_number?: string;
+        date?: string;
+        debit_account?: string;
+        debit_party_id?: string | null;
+        credit_account?: string;
+        credit_party_id?: string | null;
+        amount?: number;
+        narration?: string;
+        created_at?: string;
+      }>)
+    : [];
+  for (const jv of jvs) {
+    const amt = Number(jv.amount || 0);
+    if (amt <= 0) continue;
+    const isDr = (pid && jv.debit_party_id === pid) || (!jv.debit_party_id && String(jv.debit_account || '').trim().toLowerCase() === displayName.trim().toLowerCase());
+    const isCr = (pid && jv.credit_party_id === pid) || (!jv.credit_party_id && String(jv.credit_account || '').trim().toLowerCase() === displayName.trim().toLowerCase());
+    if (!isDr && !isCr) continue;
+    const jDate = String(jv.date || jv.created_at || istToday()).slice(0, 10);
+    entries.push({
+      date: jDate,
+      ref_number: jv.jv_number || 'JV',
+      narration: jv.narration || `JV (${jv.debit_account} -> ${jv.credit_account})`,
+      debit: isDr ? amt : 0,
+      credit: isCr ? amt : 0,
+      running_balance: 0,
+      ts: String(jv.created_at || `${jDate}T13:00:00Z`),
+    });
+  }
+
+  entries.sort((a, b) => a.ts.localeCompare(b.ts));
+  // For Supplier Payable: Credit (+) increases payable, Debit (-) reduces payable
+  let running = openingBalance;
+  for (const e of entries) {
+    running = Math.round((running + e.credit - e.debit) * 100) / 100;
+    e.running_balance = running;
+  }
+
+  return { party, displayName, openingBalance, closingBalance: running, entries };
+}
+
+phase4Router.get('/payables/statement', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role === 'godown') {
+    res.status(403).json({ error: 'Restricted' });
+    return;
+  }
+  const supabase = getSupabaseAdmin()!;
+  const supplierName = String(req.query.supplier_name || '').trim();
+  const supplierPartyId = req.query.supplier_party_id ? String(req.query.supplier_party_id) : null;
+  if (!supplierName && !supplierPartyId) {
+    res.status(400).json({ error: 'supplier_name or supplier_party_id is required' });
+    return;
+  }
+  const stmt = await buildSupplierStatement(supabase, req.staff!.clientId, supplierName, supplierPartyId);
+  res.json({ ok: true, ...stmt });
+});
+
+phase4Router.get('/payables/statement/pdf', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role === 'godown') {
+    res.status(403).json({ error: 'Restricted' });
+    return;
+  }
+  const { generateKhataPdfBuffer } = await import('../services/khataPdf');
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const supplierName = String(req.query.supplier_name || '').trim();
+  const supplierPartyId = req.query.supplier_party_id ? String(req.query.supplier_party_id) : null;
+  if (!supplierName && !supplierPartyId) {
+    res.status(400).json({ error: 'supplier_name or supplier_party_id is required' });
+    return;
+  }
+  const [{ data: clientRow }, stmt] = await Promise.all([
+    supabase.from('clients').select('business_name, city, gstin').eq('id', clientId).maybeSingle(),
+    buildSupplierStatement(supabase, clientId, supplierName, supplierPartyId),
+  ]);
+  const pdfBuffer = await generateKhataPdfBuffer({
+    businessName: clientRow?.business_name || 'CounterSlate Business',
+    businessCity: clientRow?.city,
+    businessGstin: clientRow?.gstin,
+    partyName: `${stmt.displayName} (Supplier / Creditor)`,
+    partyAddress: stmt.party?.address,
+    partyGstin: stmt.party?.gstin,
+    bookLabel: 'Supplier Payable Ledger',
+    openingBalance: stmt.openingBalance,
+    closingBalance: stmt.closingBalance,
+    entries: stmt.entries,
+  });
+  const safeName = stmt.displayName.replace(/[^a-zA-Z0-9_-]/g, '_');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="Supplier-Ledger-${safeName}.pdf"`);
+  res.send(pdfBuffer);
 });
 
 // ── JOURNAL VOUCHERS (JV — LEDGER ADJUSTMENTS / ROUND-OFF / TDS) ───────────────
@@ -1273,6 +1531,8 @@ phase4Router.post('/journal-vouchers', requireStaffAuth, async (req: AuthedReque
   const { clientId } = req.staff!;
   const debitAccount = String(req.body?.debit_account || '').trim();
   const creditAccount = String(req.body?.credit_account || '').trim();
+  const debitPartyId = req.body?.debit_party_id ? String(req.body.debit_party_id) : null;
+  const creditPartyId = req.body?.credit_party_id ? String(req.body.credit_party_id) : null;
   const amount = Number(req.body?.amount || 0);
   if (!debitAccount || !creditAccount || amount <= 0) {
     res.status(400).json({ error: 'Debit account, Credit account, and positive amount required' });
@@ -1286,7 +1546,9 @@ phase4Router.post('/journal-vouchers', requireStaffAuth, async (req: AuthedReque
     jv_number: jvNumber,
     date: req.body?.date || istToday(),
     debit_account: debitAccount,
+    debit_party_id: debitPartyId,
     credit_account: creditAccount,
+    credit_party_id: creditPartyId,
     amount: Math.round(amount * 100) / 100,
     narration: String(req.body?.narration || '').trim() || 'Adjustment Journal Entry',
     created_at: new Date().toISOString(),
@@ -1394,6 +1656,153 @@ phase4Router.get('/reports/monthly-pulse', requireStaffAuth, async (req: AuthedR
       estSurplus,
     },
   });
+});
+
+// ── TRIAL BALANCE SNAPSHOT (ALL LEDGER GROUPS) ────────────────────────────────
+phase4Router.get('/reports/trial-balance', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role === 'godown') {
+    res.status(403).json({ error: 'Restricted' });
+    return;
+  }
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+
+  const [
+    { data: parties },
+    { data: docs },
+    { data: dcLinks },
+    { data: vouchers },
+    { data: purchases },
+    { data: banks },
+    { tpl },
+  ] = await Promise.all([
+    supabase.from('parties').select('id, name, party_type, opening_balance').eq('client_id', clientId).eq('is_active', true),
+    supabase.from('documents').select('id, party_id, doc_type, book_type, subtotal_taxable, total_cgst, total_sgst, total_igst, total_amount').eq('client_id', clientId).eq('status', 'approved'),
+    supabase.from('dc_invoice_links').select('dc_document_id, converted_amount').eq('client_id', clientId),
+    supabase.from('vouchers').select('party_id, voucher_type, payment_mode, amount').eq('client_id', clientId).eq('approval_status', 'approved'),
+    supabase.from('purchase_bills').select('supplier_party_id, supplier_name, taxable_amount, cgst_amount, sgst_amount, igst_amount, total_amount').eq('client_id', clientId),
+    supabase.from('bank_accounts').select('account_name, current_balance').eq('client_id', clientId).eq('is_active', true),
+    readTplSettings(supabase, clientId),
+  ]);
+
+  const convertedByDc = new Map<string, number>();
+  for (const l of dcLinks || []) {
+    convertedByDc.set(l.dc_document_id, (convertedByDc.get(l.dc_document_id) || 0) + Number(l.converted_amount || 0));
+  }
+
+  let sundryDebtorsDr = 0;
+  let customerAdvancesCr = 0;
+  const debtorBal = new Map<string, number>();
+  const supplierBal = new Map<string, number>();
+  const partyById = new Map<string, { id: string; name: string; party_type: string }>();
+
+  for (const p of parties || []) {
+    partyById.set(p.id, p);
+    const ob = Number(p.opening_balance || 0);
+    if (p.party_type === 'supplier') {
+      supplierBal.set(`id:${p.id}`, ob);
+    } else {
+      debtorBal.set(p.id, ob);
+    }
+  }
+
+  let salesTaxableCr = 0;
+  let outputGstCr = 0;
+  for (const d of docs || []) {
+    const conv = d.doc_type === 'challan' ? (convertedByDc.get(d.id) || 0) : 0;
+    const netAmt = Math.max(0, Number(d.total_amount || 0) - conv);
+    if (d.doc_type === 'return') {
+      salesTaxableCr -= Number(d.subtotal_taxable || d.total_amount || 0);
+      outputGstCr -= Number(d.total_cgst || 0) + Number(d.total_sgst || 0) + Number(d.total_igst || 0);
+      if (d.party_id) debtorBal.set(d.party_id, (debtorBal.get(d.party_id) || 0) - Number(d.total_amount || 0));
+    } else {
+      if (d.doc_type === 'invoice') {
+        salesTaxableCr += Number(d.subtotal_taxable || 0);
+        outputGstCr += Number(d.total_cgst || 0) + Number(d.total_sgst || 0) + Number(d.total_igst || 0);
+      } else {
+        // Unconverted challan memo value
+        salesTaxableCr += netAmt;
+      }
+      if (d.party_id) debtorBal.set(d.party_id, (debtorBal.get(d.party_id) || 0) + netAmt);
+    }
+  }
+
+  let purchaseTaxableDr = 0;
+  let inputItcDr = 0;
+  for (const pb of purchases || []) {
+    purchaseTaxableDr += Number(pb.taxable_amount || 0);
+    inputItcDr += Number(pb.cgst_amount || 0) + Number(pb.sgst_amount || 0) + Number(pb.igst_amount || 0);
+    const key = pb.supplier_party_id
+      ? `id:${pb.supplier_party_id}`
+      : `name:${String(pb.supplier_name || 'Supplier').trim().toLowerCase()}`;
+    supplierBal.set(key, (supplierBal.get(key) || 0) + Number(pb.total_amount || 0));
+  }
+
+  const debitNotes = Array.isArray(tpl.debit_notes)
+    ? (tpl.debit_notes as Array<{ supplier_name?: string; supplier_party_id?: string | null; amount?: number; gst_amount?: number }>)
+    : [];
+  for (const dn of debitNotes) {
+    const amt = Number(dn.amount || 0);
+    const gst = Number(dn.gst_amount || 0);
+    purchaseTaxableDr -= Math.max(0, amt - gst);
+    inputItcDr -= gst;
+    const key = dn.supplier_party_id
+      ? `id:${dn.supplier_party_id}`
+      : `name:${String(dn.supplier_name || 'Supplier').trim().toLowerCase()}`;
+    supplierBal.set(key, (supplierBal.get(key) || 0) - amt);
+  }
+
+  let expensesDr = 0;
+  let cashNet = 0;
+  for (const v of vouchers || []) {
+    const amt = Number(v.amount || 0);
+    const isCash = v.payment_mode === 'cash';
+    if (v.voucher_type === 'receipt') {
+      if (isCash) cashNet += amt;
+      if (v.party_id) debtorBal.set(v.party_id, (debtorBal.get(v.party_id) || 0) - amt);
+    } else if (v.voucher_type === 'payment') {
+      if (isCash) cashNet -= amt;
+      const p = v.party_id ? partyById.get(v.party_id) : null;
+      if (p?.party_type === 'supplier') {
+        supplierBal.set(`id:${p.id}`, (supplierBal.get(`id:${p.id}`) || 0) - amt);
+      } else if (v.party_id) {
+        debtorBal.set(v.party_id, (debtorBal.get(v.party_id) || 0) + amt);
+      }
+    } else if (v.voucher_type === 'expense') {
+      expensesDr += amt;
+      if (isCash) cashNet -= amt;
+    }
+  }
+
+  for (const bal of debtorBal.values()) {
+    if (bal > 0.01) sundryDebtorsDr += bal;
+    else if (bal < -0.01) customerAdvancesCr += Math.abs(bal);
+  }
+
+  let sundryCreditorsCr = 0;
+  for (const bal of supplierBal.values()) {
+    if (bal > 0.01) sundryCreditorsCr += bal;
+  }
+
+  const bankTotal = (banks || []).reduce((s, b) => s + Number(b.current_balance || 0), 0);
+
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const rows = [
+    { group: 'Sundry Debtors (Receivables)', debit: r2(sundryDebtorsDr), credit: r2(customerAdvancesCr) },
+    { group: 'Sundry Creditors (Payables)', debit: 0, credit: r2(sundryCreditorsCr) },
+    { group: 'Cash-in-Hand (Galla)', debit: cashNet >= 0 ? r2(cashNet) : 0, credit: cashNet < 0 ? r2(Math.abs(cashNet)) : 0 },
+    { group: 'Bank Accounts', debit: bankTotal >= 0 ? r2(bankTotal) : 0, credit: bankTotal < 0 ? r2(Math.abs(bankTotal)) : 0 },
+    { group: 'Sales Accounts (Net)', debit: 0, credit: r2(Math.max(0, salesTaxableCr)) },
+    { group: 'Purchase Accounts (Net)', debit: r2(Math.max(0, purchaseTaxableDr)), credit: 0 },
+    { group: 'Indirect Expenses', debit: r2(expensesDr), credit: 0 },
+    { group: 'Output GST (Collected)', debit: 0, credit: r2(Math.max(0, outputGstCr)) },
+    { group: 'Input GST (ITC)', debit: r2(Math.max(0, inputItcDr)), credit: 0 },
+  ];
+
+  const totalDebit = r2(rows.reduce((s, r) => s + r.debit, 0));
+  const totalCredit = r2(rows.reduce((s, r) => s + r.credit, 0));
+
+  res.json({ ok: true, rows, totalDebit, totalCredit });
 });
 
 // ── LR / TRANSPORTER / POD DISPATCH UPDATE ────────────────────────────────────

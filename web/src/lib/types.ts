@@ -291,9 +291,12 @@ export interface OutstandingPartyRow {
   party_name: string;
   party_phone: string | null;
   party_type: string | null;
+  opening_balance?: number;
   gst_due: number;
   memo_due: number;
   total_due: number;
+  advance_credit?: number;
+  net_due?: number;
   overdue_due: number;
   bill_count: number;
   max_days_overdue: number;
@@ -304,6 +307,7 @@ export interface OutstandingsResponse {
   migrationPending?: boolean;
   book: 'combined' | 'gst' | 'memo';
   today?: string;
+  totalAdvances?: number;
   buckets: {
     current: number;
     '0-15': number;

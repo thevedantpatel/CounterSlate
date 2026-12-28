@@ -26,7 +26,7 @@ parties360Router.get('/:id/360', requireStaffAuth, async (req: AuthedRequest, re
   const { clientId, role } = req.staff!;
   const partyId = String(req.params.id);
 
-  const [partyRes, docsRes, vchRes, rulesRes, sitesRes, notesRes, referredRes] = await Promise.all([
+  const [partyRes, docsRes, vchRes, rulesRes, sitesRes, notesRes, referredRes, tplRes] = await Promise.all([
     supabase.from('parties').select('*').eq('id', partyId).eq('client_id', clientId).maybeSingle(),
     supabase
       .from('documents')
@@ -67,6 +67,7 @@ parties360Router.get('/:id/360', requireStaffAuth, async (req: AuthedRequest, re
       .select('id, name, party_type, phone')
       .eq('client_id', clientId)
       .eq('referred_by_party_id', partyId),
+    supabase.from('clients').select('template_settings').eq('id', clientId).maybeSingle(),
   ]);
 
   if (!partyRes.data) {
@@ -98,7 +99,7 @@ parties360Router.get('/:id/360', requireStaffAuth, async (req: AuthedRequest, re
     }
   }
 
-  const summary = computeDualBookSummary(
+  const baseSummary = computeDualBookSummary(
     docs.map((d) => ({
       id: d.id,
       doc_type: d.doc_type as 'challan' | 'invoice' | 'return',
@@ -137,6 +138,49 @@ parties360Router.get('/:id/360', requireStaffAuth, async (req: AuthedRequest, re
       ts: String(v.created_at),
     });
   }
+
+  // Apply Journal Vouchers matching this party
+  const tplObj = (tplRes?.data?.template_settings as Record<string, unknown> | null) || {};
+  const jvs = Array.isArray(tplObj.journal_vouchers)
+    ? (tplObj.journal_vouchers as Array<{
+        id?: string;
+        jv_number?: string;
+        date?: string;
+        debit_account?: string;
+        debit_party_id?: string | null;
+        credit_account?: string;
+        credit_party_id?: string | null;
+        amount?: number;
+        narration?: string;
+        created_at?: string;
+      }>)
+    : [];
+  const partyNameLower = String(party.name || '').trim().toLowerCase();
+  let jvDelta = 0;
+  for (const jv of jvs) {
+    const amt = Number(jv.amount || 0);
+    if (amt <= 0) continue;
+    const isDr = jv.debit_party_id === partyId || (!jv.debit_party_id && String(jv.debit_account || '').trim().toLowerCase() === partyNameLower);
+    const isCr = jv.credit_party_id === partyId || (!jv.credit_party_id && String(jv.credit_account || '').trim().toLowerCase() === partyNameLower);
+    if (!isDr && !isCr) continue;
+    if (isDr) jvDelta += amt;
+    if (isCr) jvDelta -= amt;
+    timeline.push({
+      id: `jv-${jv.id || jv.jv_number}`,
+      kind: 'journal_voucher',
+      title: `${jv.jv_number || 'JV'} (${isDr ? 'Dr' : 'Cr'})`,
+      subtitle: jv.narration || `${jv.debit_account} → ${jv.credit_account}`,
+      amount: amt,
+      ts: String(jv.created_at || `${jv.date || ''}T12:00:00Z`),
+    });
+  }
+
+  const summary = {
+    ...baseSummary,
+    gstDue: Math.round((baseSummary.gstDue + jvDelta) * 100) / 100,
+    combinedDue: Math.round((baseSummary.combinedDue + jvDelta) * 100) / 100,
+  };
+
   for (const n of notes) {
     const sObj = Array.isArray(n.staff_users) ? n.staff_users[0] : n.staff_users;
     timeline.push({
