@@ -52,6 +52,7 @@ export function AddSkuModal({
   // Layer 2 (collapsed accordion)
   const [showLayer2, setShowLayer2] = useState(false);
   const [trackShade, setTrackShade] = useState(false);
+  const [isService, setIsService] = useState(false);
   const [initialShade, setInitialShade] = useState('Shade A');
   const [altUom, setAltUom] = useState('');
   const [convFactor, setConvFactor] = useState('');
@@ -74,6 +75,7 @@ export function AddSkuModal({
       setBaseUom(editingItem.base_uom || 'sheet');
       setMrp(editingItem.mrp != null ? String(editingItem.mrp) : '');
       setTrackShade(Boolean(editingItem.track_batch_shade));
+      setIsService(Boolean(editingItem.is_service));
       setInitialShade('Shade A');
       setAltUom(editingItem.alt_uom || '');
       setConvFactor(
@@ -95,6 +97,7 @@ export function AddSkuModal({
       setBaseUom('sheet');
       setMrp('');
       setTrackShade(false);
+      setIsService(false);
       setInitialShade('Shade A');
       setAltUom('');
       setConvFactor('');
@@ -147,6 +150,7 @@ export function AddSkuModal({
     setIsAddingCategory(false);
     setShowLayer2(false);
     setTrackShade(false);
+    setIsService(false);
     setInitialShade('Shade A');
     setAltUom('');
     setConvFactor('');
@@ -208,21 +212,23 @@ export function AddSkuModal({
       item_name: itemName.trim(),
       base_uom: baseUom.trim() || 'unit',
       mrp: mrp !== '' ? Number(mrp) : null,
-      track_batch_shade: trackShade,
+      track_batch_shade: isService ? false : trackShade,
+      is_service: isService,
       alt_uom: altUom.trim() || null,
       conversion_factor: convFactor ? Number(convFactor) : null,
       secondary_uom: altUom.trim() || null,
       uom_conversion_factor: convFactor ? Number(convFactor) : 1,
       min_selling_price: msp !== '' ? Number(msp) : null,
-      hsn_code: hsnCode.trim() || null,
+      hsn_code: hsnCode.trim() || (isService ? '9988' : null),
       gst_rate: Number(gstRate) || 18,
       ai_aliases: slangTags,
     };
 
-    const stripMilestone1Cols = (obj: Record<string, unknown>) => {
+    const stripOptionalCols = (obj: Record<string, unknown>) => {
       const copy = { ...obj };
       delete copy.secondary_uom;
       delete copy.uom_conversion_factor;
+      delete copy.is_service;
       return copy;
     };
 
@@ -233,10 +239,10 @@ export function AddSkuModal({
         .eq('id', editingItem.id)
         .eq('client_id', staff.client_id);
 
-      if (error && /secondary_uom|uom_conversion_factor/i.test(error.message)) {
+      if (error && /secondary_uom|uom_conversion_factor|is_service/i.test(error.message)) {
         ({ error } = await supabase
           .from('client_items')
-          .update(stripMilestone1Cols(payload))
+          .update(stripOptionalCols(payload))
           .eq('id', editingItem.id)
           .eq('client_id', staff.client_id));
       }
@@ -261,12 +267,12 @@ export function AddSkuModal({
       .select('id')
       .single();
 
-    if (insRes.error && /secondary_uom|uom_conversion_factor/i.test(insRes.error.message)) {
+    if (insRes.error && /secondary_uom|uom_conversion_factor|is_service/i.test(insRes.error.message)) {
       insRes = await supabase
         .from('client_items')
         .insert({
           client_id: staff.client_id,
-          ...stripMilestone1Cols(payload),
+          ...stripOptionalCols(payload),
         })
         .select('id')
         .single();
@@ -281,7 +287,7 @@ export function AddSkuModal({
     }
 
     let stockWarning = false;
-    if (Number(openingQty) > 0) {
+    if (!isService && Number(openingQty) > 0) {
       try {
         await apiFetch('/stock/in', {
           method: 'POST',
@@ -461,9 +467,32 @@ export function AddSkuModal({
             />
           </div>
 
-          {(!isEditing || pricingEnabled) && (
-            <div className={`grid gap-2.5 ${!isEditing && pricingEnabled ? 'grid-cols-2' : 'grid-cols-1'}`}>
-              {!isEditing && (
+          <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-[#E7E4DC] bg-[#FAF9F6] px-3.5 py-2.5 text-xs font-semibold text-slate-800">
+            <div>
+              <span>Service / CNC Job-Work (No Stock Deducted)</span>
+              <p className="text-[10px] font-normal text-slate-500">
+                For carving, edge banding, pressing, polishing, or labour charges (SAC 9988)
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={isService}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setIsService(checked);
+                if (checked) {
+                  setBaseUom('sqft');
+                  if (!hsnCode.trim()) setHsnCode('9988');
+                  setOpeningQty('');
+                }
+              }}
+              className="h-4 w-4 accent-[#C85A32]"
+            />
+          </label>
+
+          {((!isEditing && !isService) || pricingEnabled) && (
+            <div className={`grid gap-2.5 ${!isEditing && !isService && pricingEnabled ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              {!isEditing && !isService && (
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-slate-500">
                     Opening Qty
@@ -481,14 +510,14 @@ export function AddSkuModal({
               {pricingEnabled && (
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-slate-500">
-                    MRP (₹)
+                    {isService ? 'Rate per Unit (₹)' : 'MRP (₹)'}
                   </label>
                   <input
                     type="number"
                     min={0}
                     value={mrp}
                     onChange={(e) => setMrp(e.target.value)}
-                    placeholder="2400"
+                    placeholder={isService ? '85' : '2400'}
                     className="tabular-nums w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm"
                   />
                 </div>

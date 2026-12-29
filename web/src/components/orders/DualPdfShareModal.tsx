@@ -7,6 +7,7 @@ import { formatINR } from '@/lib/format';
 export interface ShareSheetPayload {
   docNumber: string;
   partyName: string;
+  partyPhone?: string | null;
   totalAmount: number;
   issueMode: 'challan' | 'invoice' | 'both';
   pdfUrl: string | null;
@@ -161,7 +162,12 @@ export function DualPdfShareModal({ payload, onClose }: DualPdfShareModalProps) 
         if (err instanceof Error && err.name === 'AbortError') return;
       }
     }
-    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+    const cleanPhone = (payload.partyPhone || '').replace(/\D/g, '').slice(-10);
+    const waUrl =
+      cleanPhone.length === 10
+        ? `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(text)}`
+        : `https://wa.me/?text=${encodeURIComponent(text)}`;
+    window.open(waUrl, '_blank', 'noopener');
   };
 
   return (

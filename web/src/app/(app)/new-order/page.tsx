@@ -91,6 +91,13 @@ export default function NewOrderPage() {
   const [dispatchGodownId, setDispatchGodownId] = useState('');
   const [lineGodownMap, setLineGodownMap] = useState<Record<string, string>>({});
   const [useSecondaryMap, setUseSecondaryMap] = useState<Record<string, boolean>>({});
+  const [lineSizeLabels, setLineSizeLabels] = useState<Record<string, string>>({});
+  const [sizeCalcOpenId, setSizeCalcOpenId] = useState<string | null>(null);
+  const [sizeCalcLen, setSizeCalcLen] = useState('2');
+  const [sizeCalcWid, setSizeCalcWid] = useState('2');
+  const [sizeCalcUnit, setSizeCalcUnit] = useState<'ft' | 'in' | 'mm'>('ft');
+  const [sizeCalcPcs, setSizeCalcPcs] = useState('1');
+  const [sizeCalcRound, setSizeCalcRound] = useState<0 | 3 | 6>(0);
   const [creditWarning, setCreditWarning] = useState<{ message: string; approveNow: boolean } | null>(null);
   const [lastOfflineSlip, setLastOfflineSlip] = useState<Omit<OfflineSlipOptions, 'format'> | null>(null);
 
@@ -327,11 +334,12 @@ export default function NewOrderPage() {
         const ovDisc = lineDiscOverrides[sku.id];
         const lineGodown = lineGodownMap[sku.id] || dispatchGodownId || null;
         const useSec = Boolean(useSecondaryMap[sku.id] && sku.alt_uom);
+        const sizeLabel = lineSizeLabels[sku.id];
         return {
           item_id: sku.id,
-          batch_id: batch?.id || null,
-          godown_id: lineGodown,
-          shade_code: batch?.batch_shade_code || null,
+          batch_id: sku.is_service ? null : batch?.id || null,
+          godown_id: sku.is_service ? null : lineGodown,
+          shade_code: sizeLabel || batch?.batch_shade_code || null,
           qty,
           uom: sku.base_uom,
           use_secondary_uom: useSec,
@@ -404,6 +412,8 @@ export default function NewOrderPage() {
       setCart({});
       setLineGodownMap({});
       setUseSecondaryMap({});
+      setLineSizeLabels({});
+      setSizeCalcOpenId(null);
       setDupWarning(false);
       setDupPendingApprove(null);
       setCreditWarning(null);
@@ -467,6 +477,7 @@ export default function NewOrderPage() {
         setSharePayload({
           docNumber: approved.result?.doc_number || 'DOC',
           partyName: selectedParty.name,
+          partyPhone: selectedParty.phone || null,
           totalAmount: pricingEnabled ? cartSummary.grandTotal || created.document.total_amount : 0,
           issueMode: effectiveMode,
           pdfUrl: approved.pdf_url,
@@ -483,6 +494,8 @@ export default function NewOrderPage() {
       }
 
       setCart({});
+      setLineSizeLabels({});
+      setSizeCalcOpenId(null);
       setLineGodownMap({});
       setUseSecondaryMap({});
       setDupWarning(false);
@@ -779,15 +792,37 @@ export default function NewOrderPage() {
                                 {missingMrp ? 'MRP Missing' : `MRP ${formatINR(it.mrp)}`}
                               </span>
                             )}
-                            <span
-                              className={`tabular-nums rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                                avail > 0
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-rose-50 text-rose-600'
-                              }`}
-                            >
-                              {avail} {it.base_uom}
-                            </span>
+                            {it.is_service ? (
+                              <span className="rounded-md bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                                Service · No stock
+                              </span>
+                            ) : (
+                              <span
+                                className={`tabular-nums rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  avail > 0
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-rose-50 text-rose-600'
+                                }`}
+                              >
+                                {avail} {it.base_uom}
+                              </span>
+                            )}
+                            {qtyInCart > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSizeCalcOpenId((cur) => (cur === it.id ? null : it.id))
+                                }
+                                className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                                  sizeCalcOpenId === it.id || lineSizeLabels[it.id]
+                                    ? 'border-[#C85A32] bg-[#FBF1EC] text-[#C85A32]'
+                                    : 'border-slate-200 bg-white text-slate-600'
+                                }`}
+                                title="Calculate cut size (L × W × Pcs)"
+                              >
+                                {lineSizeLabels[it.id] ? `Size: ${lineSizeLabels[it.id]}` : 'Size (L×W)'}
+                              </button>
+                            )}
                             {it.alt_uom && qtyInCart > 0 && (
                               <button
                                 type="button"
@@ -807,7 +842,7 @@ export default function NewOrderPage() {
                                 Unit: {useSecondaryMap[it.id] ? it.alt_uom : it.base_uom}
                               </button>
                             )}
-                            {godowns.length > 1 && qtyInCart > 0 && (
+                            {godowns.length > 1 && qtyInCart > 0 && !it.is_service && (
                               <select
                                 value={lineGodownMap[it.id] || dispatchGodownId}
                                 onChange={(e) =>
@@ -884,6 +919,129 @@ export default function NewOrderPage() {
                         )}
                       </div>
                     </div>
+
+                    {sizeCalcOpenId === it.id && qtyInCart > 0 && (() => {
+                      const lenRaw = Math.max(0, Number(sizeCalcLen) || 0);
+                      const widRaw = Math.max(0, Number(sizeCalcWid) || 0);
+                      const pcsRaw = Math.max(0, Number(sizeCalcPcs) || 0);
+                      const toIn = (v: number) =>
+                        sizeCalcUnit === 'ft' ? v * 12 : sizeCalcUnit === 'mm' ? v / 25.4 : v;
+                      const lenIn = toIn(lenRaw);
+                      const widIn = toIn(widRaw);
+                      const rnd = (v: number) =>
+                        sizeCalcRound > 0 && v > 0
+                          ? Math.ceil((v - 1e-9) / sizeCalcRound) * sizeCalcRound
+                          : Math.round(v * 100) / 100;
+                      const bLenIn = rnd(lenIn);
+                      const bWidIn = rnd(widIn);
+                      const sqFt = Math.round(((bLenIn * bWidIn) / 144) * pcsRaw * 100) / 100;
+                      const pcTag = `${pcsRaw}${pcsRaw === 1 ? 'pc' : 'pcs'}`;
+                      const labelPreview =
+                        sizeCalcRound > 0 &&
+                        (bLenIn !== Math.round(lenIn * 100) / 100 ||
+                          bWidIn !== Math.round(widIn * 100) / 100)
+                          ? `${lenRaw}×${widRaw}→${bLenIn}×${bWidIn} in (${pcTag}=${sqFt} SqFt)`
+                          : `${lenRaw}×${widRaw} ${sizeCalcUnit} (${pcTag}=${sqFt} SqFt)`;
+
+                      return (
+                        <div className="mt-2 ml-11 rounded-xl border border-[#F2D5C8] bg-[#FBF1EC] p-2.5 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={sizeCalcLen}
+                              onChange={(e) => setSizeCalcLen(e.target.value)}
+                              placeholder="L"
+                              className="w-14 rounded-lg border border-[#E7E4DC] bg-white px-2 py-1 font-bold text-[#111827]"
+                            />
+                            <span className="font-bold text-slate-400">×</span>
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={sizeCalcWid}
+                              onChange={(e) => setSizeCalcWid(e.target.value)}
+                              placeholder="W"
+                              className="w-14 rounded-lg border border-[#E7E4DC] bg-white px-2 py-1 font-bold text-[#111827]"
+                            />
+                            <select
+                              value={sizeCalcUnit}
+                              onChange={(e) => setSizeCalcUnit(e.target.value as 'ft' | 'in' | 'mm')}
+                              className="rounded-lg border border-[#E7E4DC] bg-white px-1.5 py-1 font-semibold text-slate-700"
+                            >
+                              <option value="ft">ft</option>
+                              <option value="in">in</option>
+                              <option value="mm">mm</option>
+                            </select>
+                            <span className="text-slate-500">×</span>
+                            <input
+                              type="number"
+                              min={1}
+                              step="any"
+                              value={sizeCalcPcs}
+                              onChange={(e) => setSizeCalcPcs(e.target.value)}
+                              placeholder="Pcs"
+                              className="w-12 rounded-lg border border-[#E7E4DC] bg-white px-2 py-1 font-bold text-[#111827]"
+                            />
+                            <span className="text-slate-500">pcs</span>
+                            <select
+                              value={sizeCalcRound}
+                              onChange={(e) => setSizeCalcRound(Number(e.target.value) as 0 | 3 | 6)}
+                              className="rounded-lg border border-[#E7E4DC] bg-white px-1.5 py-1 font-semibold text-slate-700"
+                              title="Door/Ply slab rounding"
+                            >
+                              <option value={0}>Exact</option>
+                              <option value={3}>Round 3&quot;</option>
+                              <option value={6}>Round 6&quot;</option>
+                            </select>
+                            <span className="tabular-nums font-bold text-[#C85A32]">= {sqFt} SqFt</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (sqFt <= 0) return;
+                                const isSqFtAlt = Boolean(
+                                  it.alt_uom && /sqft|sq\.?ft/i.test(it.alt_uom)
+                                );
+                                const isSheetBase =
+                                  /sheet|board|ply/i.test(it.base_uom || '') &&
+                                  Number(it.conversion_factor || 0) > 1;
+                                if (isSqFtAlt) {
+                                  setUseSecondaryMap((prev) => ({ ...prev, [it.id]: true }));
+                                  setCart((prev) => ({ ...prev, [it.id]: sqFt }));
+                                } else if (isSheetBase) {
+                                  const sheets =
+                                    Math.round((sqFt / Number(it.conversion_factor)) * 1000) / 1000;
+                                  setCart((prev) => ({ ...prev, [it.id]: sheets }));
+                                } else {
+                                  setCart((prev) => ({ ...prev, [it.id]: sqFt }));
+                                }
+                                setLineSizeLabels((prev) => ({ ...prev, [it.id]: labelPreview }));
+                                setSizeCalcOpenId(null);
+                              }}
+                              className="ml-auto rounded-lg bg-[#111827] px-2.5 py-1 font-bold text-white hover:bg-[#C85A32]"
+                            >
+                              Apply
+                            </button>
+                          </div>
+                          {lineSizeLabels[it.id] && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLineSizeLabels((prev) => {
+                                  const copy = { ...prev };
+                                  delete copy[it.id];
+                                  return copy;
+                                })
+                              }
+                              className="mt-1 text-[10px] font-semibold text-rose-600 underline"
+                            >
+                              Clear size tag
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {pricingEnabled && qtyInCart > 0 && (
                       <div className="mt-2 flex flex-wrap items-center gap-2 pl-11 text-[11px]">

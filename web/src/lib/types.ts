@@ -66,6 +66,7 @@ export interface ClientItem {
   alt_uom: string | null;
   conversion_factor: number | null;
   track_batch_shade: boolean;
+  is_service?: boolean;
   min_selling_price: number | null;
   default_discount_pct: number;
   min_stock_alert: number;

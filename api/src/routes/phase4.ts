@@ -3089,3 +3089,100 @@ phase4Router.post('/fy/rollover', requireStaffAuth, async (req: AuthedRequest, r
 
   res.json({ ok: true, snapshot: snap });
 });
+
+// ── CNC / CUSTOM DOOR / WORKSHOP JOB CARDS ────────────────────────────────────
+const JOB_STAGES = ['design', 'cnc_cutting', 'finishing', 'ready', 'delivered'] as const;
+
+phase4Router.get('/job-cards', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  const supabase = getSupabaseAdmin()!;
+  const { tpl } = await readTplSettings(supabase, req.staff!.clientId);
+  const jobCards = Array.isArray(tpl.job_cards) ? tpl.job_cards : [];
+  res.json({ ok: true, jobCards });
+});
+
+phase4Router.post('/job-cards', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const itemName = String(req.body?.item_name || '').trim();
+  const sizeSpec = String(req.body?.size_spec || '').trim();
+  if (!itemName || !sizeSpec) {
+    res.status(400).json({ error: 'Item/job name and size specification are required' });
+    return;
+  }
+
+  const { tpl } = await readTplSettings(supabase, clientId);
+  const existing = Array.isArray(tpl.job_cards)
+    ? (tpl.job_cards as Array<Record<string, unknown>>)
+    : [];
+  const nextNum = existing.length + 1;
+  const card = {
+    id: crypto.randomUUID(),
+    job_number: `JC-${String(nextNum).padStart(4, '0')}`,
+    party_id: req.body?.party_id ? String(req.body.party_id) : null,
+    party_name: String(req.body?.party_name || 'Walk-in').trim(),
+    item_name: itemName,
+    size_spec: sizeSpec,
+    material_source: req.body?.material_source === 'customer_own' ? 'customer_own' : 'shop',
+    design_note: String(req.body?.design_note || '').trim(),
+    stage: 'design',
+    due_date: req.body?.due_date ? String(req.body.due_date).slice(0, 10) : null,
+    estimated_amount: Math.max(0, Number(req.body?.estimated_amount || 0)),
+    created_at: new Date().toISOString(),
+  };
+
+  await saveTplKey(supabase, clientId, tpl, 'job_cards', [card, ...existing].slice(0, 300));
+  res.status(201).json({ ok: true, jobCard: card });
+});
+
+phase4Router.patch('/job-cards/:id', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const id = String(req.params.id);
+  const { tpl } = await readTplSettings(supabase, clientId);
+  const existing = Array.isArray(tpl.job_cards)
+    ? (tpl.job_cards as Array<Record<string, unknown>>)
+    : [];
+
+  let updatedCard: Record<string, unknown> | null = null;
+  const nextList = existing.map((jc) => {
+    if (String(jc.id) !== id) return jc;
+    const nextStage =
+      req.body?.stage && (JOB_STAGES as readonly string[]).includes(String(req.body.stage))
+        ? String(req.body.stage)
+        : jc.stage;
+    updatedCard = {
+      ...jc,
+      stage: nextStage,
+      ...(req.body?.design_note !== undefined
+        ? { design_note: String(req.body.design_note || '').trim() }
+        : {}),
+      ...(req.body?.due_date !== undefined
+        ? { due_date: req.body.due_date ? String(req.body.due_date).slice(0, 10) : null }
+        : {}),
+      ...(req.body?.estimated_amount !== undefined
+        ? { estimated_amount: Math.max(0, Number(req.body.estimated_amount || 0)) }
+        : {}),
+    };
+    return updatedCard;
+  });
+
+  if (!updatedCard) {
+    res.status(404).json({ error: 'Job card not found' });
+    return;
+  }
+  await saveTplKey(supabase, clientId, tpl, 'job_cards', nextList);
+  res.json({ ok: true, jobCard: updatedCard });
+});
+
+phase4Router.delete('/job-cards/:id', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const id = String(req.params.id);
+  const { tpl } = await readTplSettings(supabase, clientId);
+  const existing = Array.isArray(tpl.job_cards)
+    ? (tpl.job_cards as Array<Record<string, unknown>>)
+    : [];
+  const nextList = existing.filter((jc) => String(jc.id) !== id);
+  await saveTplKey(supabase, clientId, tpl, 'job_cards', nextList);
+  res.json({ ok: true });
+});

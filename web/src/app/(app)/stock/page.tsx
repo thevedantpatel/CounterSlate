@@ -5,7 +5,7 @@ import { StockValuationCard } from '@/components/stock/StockValuationCard';
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Search, FileUp, Camera, Plus, X, Lock, Trash2, Pencil, History } from 'lucide-react';
+import { Search, FileUp, Camera, Plus, X, Lock, Trash2, Pencil, History, Scissors } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabase';
 import { apiFetch } from '@/lib/api';
 import { readFastCache, writeFastCache } from '@/lib/fastCache';
@@ -21,6 +21,7 @@ import { useToast } from '@/components/ui/ToastContext';
 import { ClientItem, MasterCatalogItem } from '@/lib/types';
 import { MaterialSwatch } from '@/components/ui/MaterialSwatch';
 import { AddSkuModal } from '@/components/modals/AddSkuModal';
+import { OffcutRackModal } from '@/components/stock/OffcutRackModal';
 
 interface ParsedBillItem {
   brand: string;
@@ -93,6 +94,7 @@ function StockPageContent() {
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<ClientItem | null>(null);
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
+  const [offcutModalOpen, setOffcutModalOpen] = useState(false);
   const [stockInItem, setStockInItem] = useState<ClientItem | null>(null);
   const [stockAdjustMode, setStockAdjustMode] = useState<'add' | 'remove' | 'damaged'>('add');
   const [stockInQty, setStockInQty] = useState('10');
@@ -466,7 +468,15 @@ function StockPageContent() {
           />
         </div>
 
-        <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:items-center">
+        <div className="grid shrink-0 grid-cols-3 gap-2 sm:flex sm:items-center">
+          <button
+            type="button"
+            onClick={() => setOffcutModalOpen(true)}
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#F2D5C8] bg-[#FBF1EC] px-3 text-xs font-semibold text-[#C85A32] shadow-sm hover:bg-[#F5E4DC]"
+          >
+            <Scissors className="h-3.5 w-3.5" />
+            Offcuts
+          </button>
           <button
             type="button"
             onClick={() => setPdfModalOpen(true)}
@@ -1123,6 +1133,14 @@ function StockPageContent() {
           </div>
         </div>
       )}
+
+      <OffcutRackModal
+        open={offcutModalOpen}
+        onClose={() => setOffcutModalOpen(false)}
+        items={items}
+        godowns={godowns}
+        onSaved={loadData}
+      />
     </div>
   );
 }

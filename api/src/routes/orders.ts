@@ -183,7 +183,7 @@ ordersRouter.post('/', requireStaffAuth, async (req: AuthedRequest, res: Respons
         .eq('party_id', body.party_id),
       supabase
         .from('client_items')
-        .select('id, item_name, brand, category, base_uom, mrp, min_selling_price, gst_rate, secondary_uom, uom_conversion_factor')
+        .select('id, item_name, brand, category, base_uom, mrp, min_selling_price, gst_rate, secondary_uom, uom_conversion_factor, is_service')
         .eq('client_id', clientId)
         .in(
           'id',
@@ -202,14 +202,24 @@ ordersRouter.post('/', requireStaffAuth, async (req: AuthedRequest, res: Respons
     gst_rate: number | null;
     secondary_uom?: string | null;
     uom_conversion_factor?: number | null;
+    is_service?: boolean | null;
   }>;
   if (isMissingSchemaError(catalogRes.error)) {
-    const fb = await supabase
+    const fb1 = await supabase
       .from('client_items')
-      .select('id, item_name, brand, category, base_uom, mrp, min_selling_price, gst_rate')
+      .select('id, item_name, brand, category, base_uom, mrp, min_selling_price, gst_rate, secondary_uom, uom_conversion_factor')
       .eq('client_id', clientId)
       .in('id', body.items.map((i) => i.item_id));
-    catalogItems = (fb.data || []) as typeof catalogItems;
+    if (isMissingSchemaError(fb1.error)) {
+      const fb2 = await supabase
+        .from('client_items')
+        .select('id, item_name, brand, category, base_uom, mrp, min_selling_price, gst_rate')
+        .eq('client_id', clientId)
+        .in('id', body.items.map((i) => i.item_id));
+      catalogItems = (fb2.data || []) as typeof catalogItems;
+    } else {
+      catalogItems = (fb1.data || []) as typeof catalogItems;
+    }
   }
 
   if (!client || !party) {
@@ -262,7 +272,10 @@ ordersRouter.post('/', requireStaffAuth, async (req: AuthedRequest, res: Respons
 
     let resolvedBatchId: string | null = line.batch_id || null;
     let resolvedGodownId: string | null = line.godown_id || body.godown_id || null;
-    if (!resolvedBatchId) {
+    if (sku.is_service) {
+      resolvedBatchId = null;
+      resolvedGodownId = null;
+    } else if (!resolvedBatchId) {
       const picked = await resolveBestBatchForOrder(
         supabase,
         clientId,
@@ -1171,6 +1184,7 @@ ordersRouter.get('/:id/print-html', requireStaffAuth, async (req: AuthedRequest,
     taxable_value: number;
     gst_rate: number;
     line_total: number;
+    shade_code?: string | null;
     client_items?: { item_name?: string; hsn_code?: string } | Array<{ item_name?: string; hsn_code?: string }>;
   }>;
 
@@ -1180,13 +1194,16 @@ ordersRouter.get('/:id/print-html', requireStaffAuth, async (req: AuthedRequest,
   const rowsHtml = items
     .map((it) => {
       const ci = Array.isArray(it.client_items) ? it.client_items[0] : it.client_items;
+      const hasShade = Boolean(it.shade_code) && String(it.shade_code).trim().toUpperCase() !== 'DEFAULT';
+      const shadeSub = hasShade ? `<div class="muted">${escHtml(String(it.shade_code))}</div>` : '';
       return isThermal
         ? `<div class="t-item">
             <div class="t-name">${escHtml(ci?.item_name || 'Item')}</div>
+            ${shadeSub}
             <div class="t-row"><span>${it.qty} ${escHtml(it.uom)} × ₹${Number(it.unit_rate || 0).toFixed(2)}</span><span>₹${Number(it.line_total || 0).toFixed(2)}</span></div>
           </div>`
         : `<tr>
-            <td>${escHtml(ci?.item_name || 'Item')}${ci?.hsn_code ? `<div class="muted">HSN ${escHtml(ci.hsn_code)}</div>` : ''}</td>
+            <td>${escHtml(ci?.item_name || 'Item')}${shadeSub}${ci?.hsn_code ? `<div class="muted">HSN ${escHtml(ci.hsn_code)}</div>` : ''}</td>
             <td class="r">${it.qty} ${escHtml(it.uom)}</td>
             <td class="r">₹${Number(it.unit_rate || 0).toFixed(2)}</td>
             <td class="r">${Number(it.gst_rate || 0)}%</td>

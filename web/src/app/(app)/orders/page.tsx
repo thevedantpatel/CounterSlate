@@ -144,6 +144,7 @@ export default function OrdersPage() {
       setSharePayload({
         docNumber: approved.result?.doc_number || 'DOC',
         partyName: party?.name || 'Buyer',
+        partyPhone: party?.phone || null,
         totalAmount: Number(doc.total_amount),
         issueMode: doc.doc_type === 'invoice' ? 'invoice' : 'challan',
         pdfUrl: approved.pdf_url,
@@ -182,6 +183,7 @@ export default function OrdersPage() {
       setSharePayload({
         docNumber: res.doc_number || doc.doc_number || 'DOC',
         partyName: party?.name || 'Buyer',
+        partyPhone: party?.phone || null,
         totalAmount: Number(doc.total_amount),
         issueMode: doc.doc_type === 'invoice' ? 'invoice' : 'challan',
         pdfUrl: res.pdf_url,
@@ -191,6 +193,7 @@ export default function OrdersPage() {
       setSharePayload({
         docNumber: doc.doc_number || 'DOC',
         partyName: party?.name || 'Buyer',
+        partyPhone: party?.phone || null,
         totalAmount: Number(doc.total_amount),
         issueMode: doc.doc_type === 'invoice' ? 'invoice' : 'challan',
         pdfUrl: null,

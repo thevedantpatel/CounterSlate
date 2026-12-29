@@ -306,6 +306,7 @@ export function DraftWorkbench({
       await onApproved({
         docNumber: approved.result?.doc_number || 'DC',
         partyName: selectedParty.name,
+        partyPhone: selectedParty.phone || null,
         totalAmount: totals.grand || created.document.total_amount,
         issueMode: effectiveMode,
         pdfUrl: approved.pdf_url,

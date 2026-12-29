@@ -24,12 +24,13 @@ import { ReturnItemsModal } from '@/components/modals/ReturnItemsModal';
 import { QuotationsTab } from '@/components/orders/QuotationsTab';
 import { ClubDcModal } from '@/components/orders/ClubDcModal';
 import { SalesOrdersTab } from '@/components/orders/SalesOrdersTab';
+import { JobCardsTab } from '@/components/orders/JobCardsTab';
 import { DocumentRow } from '@/lib/types';
 
 type HistoryDoc = DocumentRow;
 
 type DateRange = 'all' | 'today' | 'week';
-type TypeFilter = 'all' | 'challan' | 'invoice' | 'return' | 'quotes' | 'sales_orders';
+type TypeFilter = 'all' | 'challan' | 'invoice' | 'return' | 'quotes' | 'sales_orders' | 'job_cards';
 
 export default function OrderHistoryPage() {
   const { staff, client, pricingEnabled } = useStaff();
@@ -64,6 +65,8 @@ export default function OrderHistoryPage() {
       if (sp.get('new') === '1') setAutoOpenQuote(true);
     } else if (tab === 'sales_orders') {
       setTypeFilter('sales_orders');
+    } else if (tab === 'job_cards') {
+      setTypeFilter('job_cards');
     }
   }, []);
 
@@ -367,6 +370,7 @@ export default function OrderHistoryPage() {
               { id: 'return', label: 'Returns' },
               { id: 'quotes', label: 'Quotations' },
               { id: 'sales_orders', label: 'Sales Orders' },
+              { id: 'job_cards', label: 'Job Cards (CNC)' },
             ] as const
           ).map((t) => (
             <button
@@ -389,11 +393,13 @@ export default function OrderHistoryPage() {
             ? 'Estimates'
             : typeFilter === 'sales_orders'
               ? 'Partial Dispatches'
-              : `${filteredDocs.length} ${filteredDocs.length === 1 ? 'order' : 'orders'}${pricingEnabled && totalValue > 0 ? ` · ${formatINR(totalValue)}` : ''}`}
+              : typeFilter === 'job_cards'
+                ? 'Workshop Queue'
+                : `${filteredDocs.length} ${filteredDocs.length === 1 ? 'order' : 'orders'}${pricingEnabled && totalValue > 0 ? ` · ${formatINR(totalValue)}` : ''}`}
         </p>
       </div>
 
-      {selectedDcIds.length > 0 && typeFilter !== 'quotes' && typeFilter !== 'sales_orders' && (
+      {selectedDcIds.length > 0 && typeFilter !== 'quotes' && typeFilter !== 'sales_orders' && typeFilter !== 'job_cards' && (
         <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#C85A32]/30 bg-[#FBF1EC] px-4 py-3">
           <div className="text-xs font-semibold text-[#111827]">
             {selectedDcIds.length} DC{selectedDcIds.length === 1 ? '' : 's'} selected for GST billing
@@ -429,6 +435,8 @@ export default function OrderHistoryPage() {
         <QuotationsTab onConverted={loadHistory} autoOpen={autoOpenQuote} />
       ) : typeFilter === 'sales_orders' ? (
         <SalesOrdersTab />
+      ) : typeFilter === 'job_cards' ? (
+        <JobCardsTab />
       ) : (
       /* Clean Order History List */
       <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white">
