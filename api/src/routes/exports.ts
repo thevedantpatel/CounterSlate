@@ -291,6 +291,57 @@ exportsRouter.get('/gstr1', requireStaffAuth, async (req: AuthedRequest, res: Re
     return;
   }
 
+  const format = String(req.query.format || 'xlsx').toLowerCase();
+  if (format === 'json') {
+    const { buildGstr1PortalJson } = await import('../services/gstr1Json');
+    const { data: clientRow } = await supabase
+      .from('clients')
+      .select('gstin, state')
+      .eq('id', clientId)
+      .maybeSingle();
+
+    const refDate = fromDate || new Date().toISOString().slice(0, 10);
+    const [yr, mo] = refDate.slice(0, 7).split('-');
+    const filingPeriod = `${mo || '01'}${yr || '2026'}`;
+
+    const portalJson = buildGstr1PortalJson({
+      sellerGstin: clientRow?.gstin || '',
+      sellerState: clientRow?.state || '',
+      filingPeriod,
+      docs: (data || []).map((d) => {
+        const p = Array.isArray(d.parties) ? d.parties[0] : d.parties;
+        const items = Array.isArray(d.document_items) ? d.document_items : [];
+        return {
+          doc_number: d.doc_number || '',
+          doc_type: d.doc_type === 'return' ? 'return' : 'invoice',
+          created_at: String(d.created_at),
+          party_gstin: p?.gstin || null,
+          party_state: p?.state || null,
+          total_amount: Number(d.total_amount || 0),
+          items: items.map((l) => {
+            const ci = Array.isArray(l.client_items) ? l.client_items[0] : l.client_items;
+            return {
+              hsn_code: ci?.hsn_code || '0000',
+              uom: l.uom || 'NOS',
+              qty: Number(l.qty || 0),
+              taxable_value: Number(l.taxable_value || 0),
+              gst_rate: Number(l.gst_rate || 0),
+              cgst_amount: Number(l.cgst_amount || 0),
+              sgst_amount: Number(l.sgst_amount || 0),
+              igst_amount: Number(l.igst_amount || 0),
+              line_total: Number(l.line_total || 0),
+            };
+          }),
+        };
+      }),
+    });
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="gstr1-portal-${filingPeriod}.json"`);
+    res.send(JSON.stringify(portalJson, null, 2));
+    return;
+  }
+
   const wb = new ExcelJS.Workbook();
   const b2b = wb.addWorksheet('B2B');
   b2b.addRow(['GSTIN/UIN of Recipient', 'Receiver Name', 'Invoice Number', 'Invoice Date', 'Invoice Value', 'Place Of Supply', 'Taxable Value', 'IGST', 'CGST', 'SGST']);

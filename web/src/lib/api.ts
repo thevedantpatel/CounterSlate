@@ -13,6 +13,27 @@ async function getAccessToken(): Promise<string> {
   return token;
 }
 
+export const ACTIVE_CLIENT_KEY = 'cs_active_client_id';
+
+export function getActiveClientId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(ACTIVE_CLIENT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setActiveClientId(id: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (id) window.localStorage.setItem(ACTIVE_CLIENT_KEY, id);
+    else window.localStorage.removeItem(ACTIVE_CLIENT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit = {}
@@ -25,6 +46,10 @@ export async function apiFetch<T = unknown>(
   const token = await getAccessToken();
   const headers = new Headers(options.headers);
   headers.set('Authorization', `Bearer ${token}`);
+  const activeClientId = getActiveClientId();
+  if (activeClientId && !headers.has('X-Client-Id')) {
+    headers.set('X-Client-Id', activeClientId);
+  }
   if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -51,9 +76,10 @@ export async function apiDownloadFile(path: string, filename: string): Promise<v
   if (!base) throw new Error('NEXT_PUBLIC_API_URL is not configured');
 
   const token = await getAccessToken();
-  const res = await fetch(`${base}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  const activeClientId = getActiveClientId();
+  if (activeClientId) headers['X-Client-Id'] = activeClientId;
+  const res = await fetch(`${base}${path}`, { headers });
   if (!res.ok) {
     throw new Error(`Export failed (${res.status})`);
   }

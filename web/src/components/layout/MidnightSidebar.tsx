@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -13,10 +14,12 @@ import {
   Settings,
   Search,
   LogOut,
+  Plus,
 } from 'lucide-react';
 import { ClientRecord, StaffProfile } from '@/lib/types';
 import { CounterSlateLogo } from '@/components/ui/CounterSlateLogo';
 import { useI18n } from '@/lib/i18n';
+import { apiFetch, setActiveClientId } from '@/lib/api';
 
 interface MidnightSidebarProps {
   client: ClientRecord;
@@ -41,6 +44,46 @@ export function MidnightSidebar({
 }: MidnightSidebarProps) {
   const pathname = usePathname();
   const { t } = useI18n();
+  const [companies, setCompanies] = useState<Array<{ client_id: string; business_name: string; gstin?: string | null }>>([]);
+  const [addFirmOpen, setAddFirmOpen] = useState(false);
+  const [newFirmName, setNewFirmName] = useState('');
+  const [newFirmGstin, setNewFirmGstin] = useState('');
+  const [creatingFirm, setCreatingFirm] = useState(false);
+
+  useEffect(() => {
+    apiFetch<{ ok: boolean; companies: Array<{ client_id: string; business_name: string; gstin?: string | null }> }>(
+      '/ops/companies'
+    )
+      .then((res) => setCompanies(res.companies || []))
+      .catch(() => {});
+  }, [client.id]);
+
+  const handleSwitchFirm = (targetId: string) => {
+    if (!targetId || targetId === client.id) return;
+    setActiveClientId(targetId);
+    window.location.reload();
+  };
+
+  const handleCreateFirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newFirmName.trim()) return;
+    setCreatingFirm(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; company: { client_id: string } }>('/ops/companies', {
+        method: 'POST',
+        body: JSON.stringify({
+          business_name: newFirmName.trim(),
+          gstin: newFirmGstin.trim() || null,
+        }),
+      });
+      if (res.company?.client_id) {
+        setActiveClientId(res.company.client_id);
+        window.location.reload();
+      }
+    } finally {
+      setCreatingFirm(false);
+    }
+  };
 
   const isGodown = staff.role === 'godown';
   const navItems = isGodown
@@ -122,7 +165,7 @@ export function MidnightSidebar({
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-[#E7E4DC] bg-white md:flex">
       {/* Clickable Brand / Business Profile Header */}
-      <div className="px-3 pt-4 pb-2">
+      <div className="px-3 pt-4 pb-2 space-y-2">
         <Link
           href="/profile"
           prefetch
@@ -143,6 +186,62 @@ export function MidnightSidebar({
             </p>
           </div>
         </Link>
+
+        {/* Multi-Company / Multi-GSTIN Firm Switcher */}
+        {(companies.length > 1 || staff.role === 'owner') && (
+          <div className="space-y-1.5 px-1">
+            <div className="flex items-center gap-1">
+              {companies.length > 1 && (
+                <select
+                  value={client.id}
+                  onChange={(e) => handleSwitchFirm(e.target.value)}
+                  className="min-w-0 flex-1 rounded-lg border border-[#E7E4DC] bg-[#FAF9F6] px-2 py-1 text-[10px] font-semibold text-[#111827]"
+                  title="Switch Sister Firm / GSTIN"
+                >
+                  {companies.map((c) => (
+                    <option key={c.client_id} value={c.client_id}>
+                      {c.business_name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {staff.role === 'owner' && (
+                <button
+                  type="button"
+                  onClick={() => setAddFirmOpen((v) => !v)}
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-[#E7E4DC] bg-white px-2 py-1 text-[10px] font-semibold text-[#5C6470] hover:text-[#111827]"
+                  title="Add Sister Firm / GSTIN"
+                >
+                  <Plus className="h-3 w-3" /> Firm
+                </button>
+              )}
+            </div>
+            {addFirmOpen && (
+              <form onSubmit={handleCreateFirm} className="space-y-1.5 rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] p-2">
+                <input
+                  required
+                  placeholder="Sister Firm Name *"
+                  value={newFirmName}
+                  onChange={(e) => setNewFirmName(e.target.value)}
+                  className="w-full rounded-lg border border-[#E7E4DC] bg-white px-2 py-1 text-[11px]"
+                />
+                <input
+                  placeholder="GSTIN (optional)"
+                  value={newFirmGstin}
+                  onChange={(e) => setNewFirmGstin(e.target.value)}
+                  className="w-full rounded-lg border border-[#E7E4DC] bg-white px-2 py-1 text-[11px] uppercase"
+                />
+                <button
+                  type="submit"
+                  disabled={creatingFirm}
+                  className="w-full rounded-lg bg-[#111827] py-1 text-[10px] font-bold text-white"
+                >
+                  {creatingFirm ? 'Creating…' : 'Create & Switch'}
+                </button>
+              </form>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Subtle Quick Search */}
@@ -196,7 +295,10 @@ export function MidnightSidebar({
       </nav>
 
       {/* Quiet Footer */}
-      <div className="border-t border-slate-100 p-3">
+      <div className="border-t border-slate-100 p-3 space-y-1.5">
+        <p className="px-3 text-[10px] font-medium text-slate-400">
+          F8 Bill · F9 Pur · F6 Money · ? Keys
+        </p>
         <button
           type="button"
           onClick={onSignOut}

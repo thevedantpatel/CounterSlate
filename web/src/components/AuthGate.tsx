@@ -166,14 +166,19 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const { data: profile } = await supabase
+    const { data: profiles } = await supabase
       .from('staff_users')
       .select(
         'id, client_id, name, phone_number, role, clients(id, business_name, gstin, city, state, einvoice_required, template_settings)'
       )
       .eq('auth_user_id', uid)
-      .eq('is_active', true)
-      .maybeSingle();
+      .eq('is_active', true);
+
+    const savedClientId =
+      typeof window !== 'undefined' ? window.localStorage.getItem('cs_active_client_id') : null;
+    const rows = Array.isArray(profiles) ? profiles : [];
+    const profile =
+      (savedClientId ? rows.find((r) => r.client_id === savedClientId) : null) || rows[0] || null;
 
     if (profile) {
       const c = Array.isArray(profile.clients) ? profile.clients[0] : profile.clients;

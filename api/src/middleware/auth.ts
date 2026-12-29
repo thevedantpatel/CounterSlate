@@ -44,17 +44,21 @@ export async function requireStaffAuth(
     return;
   }
 
-  const { data: staff, error: staffError } = await supabase
+  const { data: staffRows, error: staffError } = await supabase
     .from('staff_users')
     .select('id, client_id, role, name, is_active')
     .eq('auth_user_id', userData.user.id)
-    .eq('is_active', true)
-    .maybeSingle();
+    .eq('is_active', true);
 
-  if (staffError || !staff) {
+  if (staffError || !staffRows || staffRows.length === 0) {
     res.status(403).json({ error: 'No active staff profile linked to this account' });
     return;
   }
+
+  const requestedClientId = String(req.headers['x-client-id'] || '').trim();
+  const staff =
+    (requestedClientId ? staffRows.find((r) => r.client_id === requestedClientId) : null) ||
+    staffRows[0];
 
   const role = staff.role as StaffContext['role'];
   req.staff = {

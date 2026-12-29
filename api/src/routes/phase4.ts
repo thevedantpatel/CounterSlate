@@ -10,6 +10,7 @@ import { classifyAskIntent } from '../services/askBusiness';
 import { parseBulkItemsFile, parseBulkPartiesFile } from '../services/bulkImporter';
 import { getDefaultGodownId } from '../lib/godowns';
 import { computeWeightedAvgCost } from '../services/inventoryMath';
+import { getIndianFyRange, computeBalanceSheet, CustomLedgerInput } from '../services/financialYear';
 
 export const phase4Router = Router();
 
@@ -2298,4 +2299,467 @@ phase4Router.get('/audit-logs', requireStaffAuth, async (req: AuthedRequest, res
     return;
   }
   res.json({ ok: true, logs: data || [] });
+});
+
+// ── MULTI-COMPANY / MULTI-GSTIN SWITCHER ──────────────────────────────────────
+phase4Router.get('/companies', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  const supabase = getSupabaseAdmin()!;
+  const { data: memberships, error } = await supabase
+    .from('staff_users')
+    .select('client_id, role, clients(id, business_name, gstin, city, state)')
+    .eq('auth_user_id', req.staff!.authUserId)
+    .eq('is_active', true);
+
+  if (error) {
+    res.status(500).json({ error: error.message });
+    return;
+  }
+
+  const companies = (memberships || []).map((m) => {
+    const c = (Array.isArray(m.clients) ? m.clients[0] : m.clients) as {
+      id?: string;
+      business_name?: string;
+      gstin?: string | null;
+      city?: string | null;
+      state?: string | null;
+    } | null;
+    return {
+      client_id: m.client_id,
+      role: m.role,
+      business_name: c?.business_name || 'Company',
+      gstin: c?.gstin || null,
+      city: c?.city || null,
+      state: c?.state || null,
+      is_active_firm: m.client_id === req.staff!.clientId,
+    };
+  });
+
+  res.json({ ok: true, companies });
+});
+
+phase4Router.post('/companies', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role !== 'owner') {
+    res.status(403).json({ error: 'Only Owner can create a sister firm' });
+    return;
+  }
+  const businessName = String(req.body?.business_name || '').trim();
+  const gstin = req.body?.gstin ? String(req.body.gstin).trim().toUpperCase() : null;
+  const city = req.body?.city ? String(req.body.city).trim() : null;
+  const state = req.body?.state ? String(req.body.state).trim() : null;
+  if (!businessName) {
+    res.status(400).json({ error: 'Business name is required' });
+    return;
+  }
+
+  const supabase = getSupabaseAdmin()!;
+  const { data: newClient, error: cErr } = await supabase
+    .from('clients')
+    .insert({
+      business_name: businessName,
+      gstin,
+      city,
+      state,
+      template_settings: { pricing_enabled: true, show_prices_on_dc: true },
+    })
+    .select('id, business_name, gstin, city, state')
+    .single();
+
+  if (cErr || !newClient) {
+    res.status(500).json({ error: cErr?.message || 'Failed to create company' });
+    return;
+  }
+
+  const { error: sErr } = await supabase.from('staff_users').insert({
+    client_id: newClient.id,
+    auth_user_id: req.staff!.authUserId,
+    name: req.staff!.name,
+    role: 'owner',
+    is_active: true,
+  });
+  if (sErr) {
+    res.status(500).json({ error: sErr.message });
+    return;
+  }
+
+  // Seed default Cash Drawer & Main Godown cleanly (ignore if table absent)
+  await Promise.all([
+    supabase.from('bank_accounts').insert({
+      client_id: newClient.id,
+      account_name: 'Cash Drawer (Galla)',
+      account_type: 'cash',
+      opening_balance: 0,
+      current_balance: 0,
+      is_active: true,
+    }),
+    supabase.from('godowns').insert({
+      client_id: newClient.id,
+      name: 'Main Godown',
+      is_default: true,
+      is_active: true,
+    }),
+  ]);
+
+  res.status(201).json({
+    ok: true,
+    company: {
+      client_id: newClient.id,
+      role: 'owner',
+      business_name: newClient.business_name,
+      gstin: newClient.gstin,
+      city: newClient.city,
+      state: newClient.state,
+    },
+  });
+});
+
+// ── CUSTOM CHART OF ACCOUNTS (CAPITAL, LOANS, FIXED ASSETS, DEPOSITS) ─────────
+phase4Router.get('/ledgers', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role === 'godown') {
+    res.status(403).json({ error: 'Restricted' });
+    return;
+  }
+  const supabase = getSupabaseAdmin()!;
+  const { tpl } = await readTplSettings(supabase, req.staff!.clientId);
+  const ledgers = Array.isArray(tpl.custom_ledgers) ? tpl.custom_ledgers : [];
+  res.json({ ok: true, ledgers });
+});
+
+phase4Router.post('/ledgers', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role === 'godown') {
+    res.status(403).json({ error: 'Restricted' });
+    return;
+  }
+  const name = String(req.body?.name || '').trim();
+  const group = String(req.body?.group || 'Capital Account').trim();
+  const balance = Number(req.body?.balance || 0);
+  const drCr: 'Dr' | 'Cr' = req.body?.dr_cr === 'Dr' ? 'Dr' : 'Cr';
+  const note = String(req.body?.note || '').trim() || null;
+  if (!name || !Number.isFinite(balance)) {
+    res.status(400).json({ error: 'Ledger name and numeric balance required' });
+    return;
+  }
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const { tpl } = await readTplSettings(supabase, clientId);
+  const existing = Array.isArray(tpl.custom_ledgers) ? (tpl.custom_ledgers as Array<Record<string, unknown>>) : [];
+  const ledger = {
+    id: crypto.randomUUID(),
+    name,
+    group,
+    balance: Math.round(Math.abs(balance) * 100) / 100,
+    dr_cr: drCr,
+    note,
+    created_at: new Date().toISOString(),
+  };
+  await saveTplKey(supabase, clientId, tpl, 'custom_ledgers', [ledger, ...existing]);
+  res.status(201).json({ ok: true, ledger });
+});
+
+phase4Router.delete('/ledgers/:id', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role === 'godown') {
+    res.status(403).json({ error: 'Restricted' });
+    return;
+  }
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const { tpl } = await readTplSettings(supabase, clientId);
+  const existing = Array.isArray(tpl.custom_ledgers) ? (tpl.custom_ledgers as Array<{ id?: string }>) : [];
+  const next = existing.filter((l) => l.id !== req.params.id);
+  await saveTplKey(supabase, clientId, tpl, 'custom_ledgers', next);
+  res.json({ ok: true });
+});
+
+// ── RCM (FREIGHT/GTA) & TDS (194C/194Q) REGISTER ──────────────────────────────
+phase4Router.get('/rcm-tds', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role === 'godown') {
+    res.status(403).json({ error: 'Restricted' });
+    return;
+  }
+  const supabase = getSupabaseAdmin()!;
+  const { tpl } = await readTplSettings(supabase, req.staff!.clientId);
+  const entries = Array.isArray(tpl.rcm_tds_entries) ? tpl.rcm_tds_entries : [];
+  res.json({ ok: true, entries });
+});
+
+phase4Router.post('/rcm-tds', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role === 'godown') {
+    res.status(403).json({ error: 'Restricted' });
+    return;
+  }
+  const entryType: 'rcm' | 'tds' = req.body?.entry_type === 'tds' ? 'tds' : 'rcm';
+  const partyName = String(req.body?.party_name || '').trim();
+  const taxableAmount = Number(req.body?.taxable_amount || 0);
+  const ratePct = Number(req.body?.rate_pct ?? (entryType === 'rcm' ? 5 : 1));
+  if (!partyName || taxableAmount <= 0) {
+    res.status(400).json({ error: 'Party name and positive taxable amount required' });
+    return;
+  }
+  const taxAmount = Math.round(((taxableAmount * ratePct) / 100) * 100) / 100;
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const { tpl } = await readTplSettings(supabase, clientId);
+  const existing = Array.isArray(tpl.rcm_tds_entries) ? (tpl.rcm_tds_entries as Array<Record<string, unknown>>) : [];
+  const entry = {
+    id: crypto.randomUUID(),
+    entry_type: entryType,
+    date: String(req.body?.date || istToday()).slice(0, 10),
+    party_name: partyName,
+    pan_or_gstin: req.body?.pan_or_gstin ? String(req.body.pan_or_gstin).trim().toUpperCase() : null,
+    section: String(req.body?.section || (entryType === 'rcm' ? 'GTA 5% RCM' : '194C')).trim(),
+    taxable_amount: Math.round(taxableAmount * 100) / 100,
+    rate_pct: ratePct,
+    tax_amount: taxAmount,
+    narration: String(req.body?.narration || '').trim() || null,
+    created_at: new Date().toISOString(),
+  };
+  await saveTplKey(supabase, clientId, tpl, 'rcm_tds_entries', [entry, ...existing].slice(0, 500));
+  res.status(201).json({ ok: true, entry });
+});
+
+phase4Router.delete('/rcm-tds/:id', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role === 'godown') {
+    res.status(403).json({ error: 'Restricted' });
+    return;
+  }
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const { tpl } = await readTplSettings(supabase, clientId);
+  const existing = Array.isArray(tpl.rcm_tds_entries) ? (tpl.rcm_tds_entries as Array<{ id?: string }>) : [];
+  await saveTplKey(supabase, clientId, tpl, 'rcm_tds_entries', existing.filter((e) => e.id !== req.params.id));
+  res.json({ ok: true });
+});
+
+// ── STATUTORY BALANCE SHEET (FY-AWARE) ────────────────────────────────────────
+phase4Router.get('/reports/balance-sheet', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role === 'godown') {
+    res.status(403).json({ error: 'Restricted' });
+    return;
+  }
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const { fy, start, end } = getIndianFyRange(req.query.fy ? String(req.query.fy) : undefined);
+
+  const [
+    { data: parties },
+    { data: docs },
+    { data: dcLinks },
+    { data: vouchers },
+    { data: purchases },
+    { data: banks },
+    itemsRes,
+    { data: batches },
+    { tpl },
+  ] = await Promise.all([
+    supabase.from('parties').select('id, party_type, opening_balance').eq('client_id', clientId).eq('is_active', true),
+    supabase
+      .from('documents')
+      .select('id, party_id, doc_type, subtotal_taxable, total_cgst, total_sgst, total_igst, total_amount')
+      .eq('client_id', clientId)
+      .eq('status', 'approved')
+      .gte('created_at', `${start}T00:00:00+05:30`)
+      .lte('created_at', `${end}T23:59:59+05:30`),
+    supabase.from('dc_invoice_links').select('dc_document_id, converted_amount').eq('client_id', clientId),
+    supabase
+      .from('vouchers')
+      .select('party_id, voucher_type, payment_mode, amount')
+      .eq('client_id', clientId)
+      .eq('approval_status', 'approved')
+      .gte('voucher_date', start)
+      .lte('voucher_date', end),
+    supabase
+      .from('purchase_bills')
+      .select('supplier_party_id, supplier_name, taxable_amount, cgst_amount, sgst_amount, igst_amount, total_amount')
+      .eq('client_id', clientId)
+      .gte('bill_date', start)
+      .lte('bill_date', end),
+    supabase.from('bank_accounts').select('current_balance').eq('client_id', clientId).eq('is_active', true),
+    supabase.from('client_items').select('id, avg_cost_rate, last_purchase_rate').eq('client_id', clientId).eq('is_active', true),
+    supabase.from('item_batches').select('item_id, qty_available').eq('client_id', clientId),
+    readTplSettings(supabase, clientId),
+  ]);
+
+  // Closing Stock Value from weighted avg cost
+  const costMap = new Map<string, number>();
+  if (!isMissingSchemaError(itemsRes.error)) {
+    for (const sku of (itemsRes.data || []) as Array<{ id: string; avg_cost_rate?: number; last_purchase_rate?: number }>) {
+      const c = Number(sku.avg_cost_rate || 0) > 0 ? Number(sku.avg_cost_rate) : Number(sku.last_purchase_rate || 0);
+      costMap.set(sku.id, c);
+    }
+  }
+  const qtyByItem = new Map<string, number>();
+  for (const b of batches || []) {
+    qtyByItem.set(b.item_id, (qtyByItem.get(b.item_id) || 0) + Number(b.qty_available || 0));
+  }
+  let closingStock = 0;
+  for (const [id, q] of qtyByItem.entries()) {
+    if (q > 0) closingStock += q * (costMap.get(id) || 0);
+  }
+
+  const convertedByDc = new Map<string, number>();
+  for (const l of dcLinks || []) {
+    convertedByDc.set(l.dc_document_id, (convertedByDc.get(l.dc_document_id) || 0) + Number(l.converted_amount || 0));
+  }
+
+  const debtorBal = new Map<string, number>();
+  const supplierBal = new Map<string, number>();
+  const partyTypeMap = new Map<string, string>();
+  for (const p of parties || []) {
+    partyTypeMap.set(p.id, p.party_type);
+    const ob = Number(p.opening_balance || 0);
+    if (p.party_type === 'supplier') supplierBal.set(`id:${p.id}`, ob);
+    else debtorBal.set(p.id, ob);
+  }
+
+  let salesTaxable = 0;
+  let outputGst = 0;
+  for (const d of docs || []) {
+    const conv = d.doc_type === 'challan' ? (convertedByDc.get(d.id) || 0) : 0;
+    const netAmt = Math.max(0, Number(d.total_amount || 0) - conv);
+    if (d.doc_type === 'return') {
+      salesTaxable -= Number(d.subtotal_taxable || d.total_amount || 0);
+      outputGst -= Number(d.total_cgst || 0) + Number(d.total_sgst || 0) + Number(d.total_igst || 0);
+      if (d.party_id) debtorBal.set(d.party_id, (debtorBal.get(d.party_id) || 0) - Number(d.total_amount || 0));
+    } else {
+      if (d.doc_type === 'invoice') {
+        salesTaxable += Number(d.subtotal_taxable || 0);
+        outputGst += Number(d.total_cgst || 0) + Number(d.total_sgst || 0) + Number(d.total_igst || 0);
+      } else {
+        salesTaxable += netAmt;
+      }
+      if (d.party_id) debtorBal.set(d.party_id, (debtorBal.get(d.party_id) || 0) + netAmt);
+    }
+  }
+
+  let purchaseTaxable = 0;
+  let inputItc = 0;
+  for (const pb of purchases || []) {
+    purchaseTaxable += Number(pb.taxable_amount || 0);
+    inputItc += Number(pb.cgst_amount || 0) + Number(pb.sgst_amount || 0) + Number(pb.igst_amount || 0);
+    const key = pb.supplier_party_id
+      ? `id:${pb.supplier_party_id}`
+      : `name:${String(pb.supplier_name || 'Supplier').trim().toLowerCase()}`;
+    supplierBal.set(key, (supplierBal.get(key) || 0) + Number(pb.total_amount || 0));
+  }
+
+  const debitNotes = Array.isArray(tpl.debit_notes)
+    ? (tpl.debit_notes as Array<{ date?: string; supplier_name?: string; supplier_party_id?: string | null; amount?: number; gst_amount?: number }>)
+    : [];
+  for (const dn of debitNotes) {
+    const dt = String(dn.date || '').slice(0, 10);
+    if (dt && (dt < start || dt > end)) continue;
+    const amt = Number(dn.amount || 0);
+    const gst = Number(dn.gst_amount || 0);
+    purchaseTaxable -= Math.max(0, amt - gst);
+    inputItc -= gst;
+    const key = dn.supplier_party_id
+      ? `id:${dn.supplier_party_id}`
+      : `name:${String(dn.supplier_name || 'Supplier').trim().toLowerCase()}`;
+    supplierBal.set(key, (supplierBal.get(key) || 0) - amt);
+  }
+
+  let expenses = 0;
+  let cashInHand = 0;
+  for (const v of vouchers || []) {
+    const amt = Number(v.amount || 0);
+    const isCash = v.payment_mode === 'cash';
+    if (v.voucher_type === 'receipt') {
+      if (isCash) cashInHand += amt;
+      if (v.party_id) debtorBal.set(v.party_id, (debtorBal.get(v.party_id) || 0) - amt);
+    } else if (v.voucher_type === 'payment') {
+      if (isCash) cashInHand -= amt;
+      const pType = v.party_id ? partyTypeMap.get(v.party_id) : null;
+      if (pType === 'supplier') supplierBal.set(`id:${v.party_id}`, (supplierBal.get(`id:${v.party_id}`) || 0) - amt);
+      else if (v.party_id) debtorBal.set(v.party_id, (debtorBal.get(v.party_id) || 0) + amt);
+    } else if (v.voucher_type === 'expense') {
+      expenses += amt;
+      if (isCash) cashInHand -= amt;
+    }
+  }
+
+  let sundryDebtors = 0;
+  let customerAdvances = 0;
+  for (const bal of debtorBal.values()) {
+    if (bal > 0.01) sundryDebtors += bal;
+    else if (bal < -0.01) customerAdvances += Math.abs(bal);
+  }
+
+  let sundryCreditors = 0;
+  for (const bal of supplierBal.values()) {
+    if (bal > 0.01) sundryCreditors += bal;
+  }
+
+  const bankBalance = (banks || []).reduce((s, b) => s + Number(b.current_balance || 0), 0);
+
+  const rcmTds = Array.isArray(tpl.rcm_tds_entries)
+    ? (tpl.rcm_tds_entries as Array<{ entry_type?: string; date?: string; tax_amount?: number }>)
+    : [];
+  let rcmPayable = 0;
+  let tdsPayable = 0;
+  for (const e of rcmTds) {
+    const dt = String(e.date || '').slice(0, 10);
+    if (dt && (dt < start || dt > end)) continue;
+    if (e.entry_type === 'tds') tdsPayable += Number(e.tax_amount || 0);
+    else rcmPayable += Number(e.tax_amount || 0);
+  }
+
+  const netProfit = Math.round((salesTaxable - purchaseTaxable - expenses + closingStock) * 100) / 100;
+  const customLedgers = Array.isArray(tpl.custom_ledgers) ? (tpl.custom_ledgers as CustomLedgerInput[]) : [];
+
+  const bs = computeBalanceSheet({
+    closingStock,
+    sundryDebtors,
+    customerAdvances,
+    sundryCreditors,
+    cashInHand,
+    bankBalance,
+    inputItc: Math.max(0, inputItc),
+    outputGst: Math.max(0, outputGst),
+    rcmPayable,
+    tdsPayable,
+    netProfit,
+    customLedgers,
+  });
+
+  res.json({
+    ok: true,
+    fy,
+    start,
+    end,
+    closingStock: Math.round(closingStock * 100) / 100,
+    netProfit,
+    salesTaxable: Math.round(salesTaxable * 100) / 100,
+    purchaseTaxable: Math.round(purchaseTaxable * 100) / 100,
+    expenses: Math.round(expenses * 100) / 100,
+    ...bs,
+  });
+});
+
+// ── FINANCIAL YEAR ROLLOVER SNAPSHOT ──────────────────────────────────────────
+phase4Router.post('/fy/rollover', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role !== 'owner') {
+    res.status(403).json({ error: 'Only Owner can run Financial Year rollover' });
+    return;
+  }
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const fyLabel = String(req.body?.fy || getIndianFyRange().fy);
+  const resetSequences = Boolean(req.body?.reset_sequences);
+
+  const { tpl } = await readTplSettings(supabase, clientId);
+  const snapshots = Array.isArray(tpl.fy_snapshots) ? (tpl.fy_snapshots as Array<Record<string, unknown>>) : [];
+  const snap = {
+    id: crypto.randomUUID(),
+    fy: fyLabel,
+    closed_at: new Date().toISOString(),
+    closed_by: req.staff!.name,
+    reset_sequences: resetSequences,
+    note: String(req.body?.note || `FY ${fyLabel} closing snapshot`),
+  };
+  await saveTplKey(supabase, clientId, tpl, 'fy_snapshots', [snap, ...snapshots]);
+
+  if (resetSequences) {
+    await supabase.from('clients').update({ inv_seq: 0, dc_seq: 0 }).eq('id', clientId);
+  }
+
+  res.json({ ok: true, snapshot: snap });
 });
