@@ -89,11 +89,17 @@ export function SalesOrdersTab() {
     const pending = Math.max(0, Number(item.ordered_qty) - Number(item.dispatched_qty));
     if (pending <= 0) return;
     try {
-      await apiFetch(`/ops/sales-orders/${soId}/dispatch`, {
+      const res = await apiFetch<{
+        ok: boolean;
+        dispatched_qty: number;
+        status: string;
+        challan_doc_number?: string | null;
+      }>(`/ops/sales-orders/${soId}/dispatch`, {
         method: 'POST',
-        body: JSON.stringify({ sales_order_item_id: item.id, qty: pending }),
+        body: JSON.stringify({ sales_order_item_id: item.id, qty: pending, create_challan: true }),
       });
-      showToast(`Dispatched ${pending} ${item.uom} of ${item.item_name}`, 'success');
+      const dcTag = res.challan_doc_number ? ` · DC ${res.challan_doc_number}` : '';
+      showToast(`Dispatched ${pending} ${item.uom} of ${item.item_name}${dcTag} (stock deducted)`, 'success');
       void load();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Dispatch update failed', 'error');
@@ -166,7 +172,7 @@ export function SalesOrdersTab() {
                         onClick={() => void dispatchPart(so.id, it)}
                         className="inline-flex items-center gap-1 rounded-lg bg-[#111827] text-white px-2.5 py-1 text-[11px] font-semibold"
                       >
-                        <Truck className="w-3 h-3" /> Dispatch {pending}
+                        <Truck className="w-3 h-3" /> Dispatch + DC {pending}
                       </button>
                     )}
                   </div>

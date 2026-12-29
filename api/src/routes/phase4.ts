@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Router, Response } from 'express';
 import { AuthedRequest, requireStaffAuth } from '../middleware/auth';
 import { ramUpload } from '../middleware/upload';
@@ -8,7 +9,7 @@ import { buildNicEInvoiceJsonV11, resolveGstStateCode } from '../services/einvoi
 import { Gstr2bInvoice, reconcileGstr2b } from '../services/gstr2bMatcher';
 import { classifyAskIntent } from '../services/askBusiness';
 import { parseBulkItemsFile, parseBulkPartiesFile } from '../services/bulkImporter';
-import { getDefaultGodownId } from '../lib/godowns';
+import { getDefaultGodownId, resolveBestBatchForOrder } from '../lib/godowns';
 import { computeWeightedAvgCost } from '../services/inventoryMath';
 import { getIndianFyRange, computeBalanceSheet, CustomLedgerInput } from '../services/financialYear';
 
@@ -18,6 +19,66 @@ function istToday(): string {
   return new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+interface JvBalanceEntry {
+  date?: string;
+  created_at?: string;
+  debit_account?: string;
+  debit_party_id?: string | null;
+  credit_account?: string;
+  credit_party_id?: string | null;
+  amount?: number;
+}
+
+/**
+ * Applies Journal Vouchers (JVs) to customer (debtorBal) and supplier (supplierBal) maps.
+ * Customer (Sundry Debtor): Debit (+), Credit (-).
+ * Supplier (Sundry Creditor): Credit (+), Debit (-).
+ */
+function applyJvsToPartyMaps(
+  jvs: JvBalanceEntry[],
+  parties: Array<{ id: string; name: string; party_type: string }>,
+  debtorBal: Map<string, number>,
+  supplierBal: Map<string, number>,
+  start?: string,
+  end?: string
+) {
+  const partyById = new Map(parties.map((p) => [p.id, p]));
+  const partyByName = new Map(parties.map((p) => [p.name.trim().toLowerCase(), p]));
+
+  for (const jv of jvs) {
+    const dt = String(jv.date || jv.created_at || '').slice(0, 10);
+    if (start && end && dt && (dt < start || dt > end)) continue;
+    const amt = Number(jv.amount || 0);
+    if (amt <= 0) continue;
+
+    const dName = String(jv.debit_account || '').trim().toLowerCase();
+    const drParty = jv.debit_party_id ? partyById.get(jv.debit_party_id) : partyByName.get(dName);
+    if (drParty) {
+      if (drParty.party_type === 'supplier') {
+        supplierBal.set(`id:${drParty.id}`, (supplierBal.get(`id:${drParty.id}`) || 0) - amt);
+      } else {
+        debtorBal.set(drParty.id, (debtorBal.get(drParty.id) || 0) + amt);
+      }
+    } else if (!jv.debit_party_id && dName) {
+      const nameKey = `name:${dName}`;
+      if (supplierBal.has(nameKey)) supplierBal.set(nameKey, (supplierBal.get(nameKey) || 0) - amt);
+    }
+
+    const cName = String(jv.credit_account || '').trim().toLowerCase();
+    const crParty = jv.credit_party_id ? partyById.get(jv.credit_party_id) : partyByName.get(cName);
+    if (crParty) {
+      if (crParty.party_type === 'supplier') {
+        supplierBal.set(`id:${crParty.id}`, (supplierBal.get(`id:${crParty.id}`) || 0) + amt);
+      } else {
+        debtorBal.set(crParty.id, (debtorBal.get(crParty.id) || 0) - amt);
+      }
+    } else if (!jv.credit_party_id && cName) {
+      const nameKey = `name:${cName}`;
+      if (supplierBal.has(nameKey)) supplierBal.set(nameKey, (supplierBal.get(nameKey) || 0) + amt);
+    }
+  }
+}
+
 // GET /ops/dashboard/today — Single aggregated Morning Trade Desk pulse
 phase4Router.get('/dashboard/today', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
   const supabase = getSupabaseAdmin()!;
@@ -25,13 +86,17 @@ phase4Router.get('/dashboard/today', requireStaffAuth, async (req: AuthedRequest
   const today = istToday();
   const dayStart = `${today}T00:00:00+05:30`;
 
-  const [docsRes, draftsRes, itemsRes, vchRes, pendingRes] = await Promise.all([
+  const [docsRes, dcLinksRes, draftsRes, itemsRes, vchRes, pendingRes] = await Promise.all([
     supabase
       .from('documents')
-      .select('total_amount, paid_amount, doc_type, status')
+      .select('id, total_amount, paid_amount, doc_type, status')
       .eq('client_id', clientId)
       .eq('status', 'approved')
       .gte('created_at', dayStart),
+    supabase
+      .from('dc_invoice_links')
+      .select('dc_document_id, converted_amount')
+      .eq('client_id', clientId),
     supabase
       .from('whatsapp_drafts')
       .select('id', { count: 'exact', head: true })
@@ -55,9 +120,19 @@ phase4Router.get('/dashboard/today', requireStaffAuth, async (req: AuthedRequest
       .eq('approval_status', 'pending_handover'),
   ]);
 
+  const convertedByDc = new Map<string, number>();
+  if (!isMissingSchemaError(dcLinksRes.error)) {
+    for (const l of dcLinksRes.data || []) {
+      convertedByDc.set(l.dc_document_id, (convertedByDc.get(l.dc_document_id) || 0) + Number(l.converted_amount || 0));
+    }
+  }
+
   const todaySales = (docsRes.data || [])
     .filter((d) => d.doc_type !== 'return')
-    .reduce((s, d) => s + Number(d.total_amount || 0), 0);
+    .reduce((s, d) => {
+      const conv = d.doc_type === 'challan' ? (convertedByDc.get(d.id) || 0) : 0;
+      return s + Math.max(0, Number(d.total_amount || 0) - conv);
+    }, 0);
 
   const moneyInToday = isMissingSchemaError(vchRes.error)
     ? 0
@@ -427,9 +502,13 @@ phase4Router.post('/sales-orders', requireStaffAuth, async (req: AuthedRequest, 
 
 phase4Router.post('/sales-orders/:id/dispatch', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
   const supabase = getSupabaseAdmin()!;
+  const { clientId, staffUserId } = req.staff!;
   const soId = String(req.params.id);
   const dispatchQty = Number(req.body?.qty || 0);
   const itemId = String(req.body?.sales_order_item_id || '');
+  const createChallan = Boolean(req.body?.create_challan);
+  const requestedGodownId = req.body?.godown_id ? String(req.body.godown_id) : null;
+
   if (!itemId || dispatchQty <= 0) {
     res.status(400).json({ error: 'Valid item and quantity required' });
     return;
@@ -438,12 +517,121 @@ phase4Router.post('/sales-orders/:id/dispatch', requireStaffAuth, async (req: Au
     .from('sales_order_items')
     .select('*')
     .eq('id', itemId)
-    .eq('client_id', req.staff!.clientId)
+    .eq('client_id', clientId)
     .single();
   if (!soi) {
     res.status(404).json({ error: 'Sales order item not found' });
     return;
   }
+
+  let challanDocumentId: string | null = null;
+  let challanDocNumber: string | null = null;
+
+  if (createChallan) {
+    const { data: so } = await supabase
+      .from('sales_orders')
+      .select('id, so_number, party_id, site_name')
+      .eq('id', soId)
+      .eq('client_id', clientId)
+      .single();
+    if (!so) {
+      res.status(404).json({ error: 'Sales order not found' });
+      return;
+    }
+
+    const picked = await resolveBestBatchForOrder(
+      supabase,
+      clientId,
+      soi.client_item_id,
+      requestedGodownId,
+      dispatchQty
+    );
+    const resolvedGodownId = picked.godownId || requestedGodownId || (await getDefaultGodownId(supabase, clientId));
+    const unitRate = Number(soi.unit_rate || 0);
+    const lineTotal = Math.round(dispatchQty * unitRate * 100) / 100;
+
+    const docPayload: Record<string, unknown> = {
+      client_id: clientId,
+      doc_type: 'challan',
+      book_type: 'memo',
+      status: 'draft',
+      party_id: so.party_id,
+      idempotency_key: crypto.randomUUID(),
+      subtotal_taxable: lineTotal,
+      total_cgst: 0,
+      total_sgst: 0,
+      total_igst: 0,
+      total_amount: lineTotal,
+      return_note: `Dispatched from ${so.so_number}${so.site_name ? ` (${so.site_name})` : ''}`,
+      created_by: staffUserId,
+    };
+    if (resolvedGodownId) docPayload.godown_id = resolvedGodownId;
+
+    let docIns = await supabase.from('documents').insert(docPayload).select('id').single();
+    if (docIns.error && isMissingSchemaError(docIns.error) && 'godown_id' in docPayload) {
+      delete docPayload.godown_id;
+      docIns = await supabase.from('documents').insert(docPayload).select('id').single();
+    }
+    if (docIns.error || !docIns.data) {
+      res.status(500).json({ error: docIns.error?.message || 'Failed to create Delivery Challan' });
+      return;
+    }
+    challanDocumentId = docIns.data.id as string;
+
+    const itemPayload: Record<string, unknown> = {
+      client_id: clientId,
+      document_id: challanDocumentId,
+      item_id: soi.client_item_id,
+      batch_id: picked.batchId,
+      qty: dispatchQty,
+      uom: soi.uom || 'Nos',
+      mrp: unitRate,
+      discount_pct: 0,
+      unit_rate: unitRate,
+      taxable_value: lineTotal,
+      gst_rate: 0,
+      cgst_amount: 0,
+      sgst_amount: 0,
+      igst_amount: 0,
+      line_total: lineTotal,
+    };
+    if (resolvedGodownId) itemPayload.godown_id = resolvedGodownId;
+
+    let itemIns = await supabase.from('document_items').insert(itemPayload);
+    if (itemIns.error && isMissingSchemaError(itemIns.error) && 'godown_id' in itemPayload) {
+      delete itemPayload.godown_id;
+      itemIns = await supabase.from('document_items').insert(itemPayload);
+    }
+    if (itemIns.error) {
+      await supabase.from('documents').delete().eq('id', challanDocumentId).eq('client_id', clientId);
+      res.status(500).json({ error: itemIns.error.message });
+      return;
+    }
+
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc('deduct_stock_atomic', {
+      p_client_id: clientId,
+      p_document_id: challanDocumentId,
+      p_staff_user_id: staffUserId,
+    });
+    if (rpcErr) {
+      await supabase.from('documents').delete().eq('id', challanDocumentId).eq('client_id', clientId);
+      res.status(409).json({ error: rpcErr.message });
+      return;
+    }
+
+    const rpcObj = (rpcRes && typeof rpcRes === 'object' ? rpcRes : null) as Record<string, unknown> | null;
+    challanDocNumber = typeof rpcObj?.doc_number === 'string' ? rpcObj.doc_number : null;
+    if (!challanDocNumber) {
+      const { data: approvedDoc } = await supabase
+        .from('documents')
+        .select('doc_number')
+        .eq('id', challanDocumentId)
+        .eq('client_id', clientId)
+        .maybeSingle();
+      challanDocNumber = (approvedDoc?.doc_number as string | null) || null;
+    }
+  }
+
   const nextDisp = Math.min(Number(soi.ordered_qty), Number(soi.dispatched_qty || 0) + dispatchQty);
   await supabase.from('sales_order_items').update({ dispatched_qty: nextDisp }).eq('id', itemId);
 
@@ -451,7 +639,12 @@ phase4Router.post('/sales-orders/:id/dispatch', requireStaffAuth, async (req: Au
   const allDone = (allItems || []).every((i) => Number(i.dispatched_qty) >= Number(i.ordered_qty) - 0.001);
   await supabase.from('sales_orders').update({ status: allDone ? 'completed' : 'partial' }).eq('id', soId);
 
-  res.json({ ok: true, dispatched_qty: nextDisp, status: allDone ? 'completed' : 'partial' });
+  res.json({
+    ok: true,
+    dispatched_qty: nextDisp,
+    status: allDone ? 'completed' : 'partial',
+    ...(challanDocumentId ? { challan_document_id: challanDocumentId, challan_doc_number: challanDocNumber } : {}),
+  });
 });
 
 // ── POD & LR/BILTY ────────────────────────────────────────────────────────────
@@ -752,6 +945,7 @@ phase4Router.post('/pdc', requireStaffAuth, async (req: AuthedRequest, res: Resp
 
 phase4Router.post('/pdc/:id/status', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
   const supabase = getSupabaseAdmin()!;
+  const { clientId, staffUserId } = req.staff!;
   const id = String(req.params.id);
   const nextStatus = String(req.body?.status || '');
   if (!['deposited', 'cleared', 'bounced'].includes(nextStatus)) {
@@ -761,10 +955,10 @@ phase4Router.post('/pdc/:id/status', requireStaffAuth, async (req: AuthedRequest
 
   if (nextStatus === 'bounced') {
     const { data, error } = await supabase.rpc('bounce_pdc_atomic', {
-      p_client_id: req.staff!.clientId,
+      p_client_id: clientId,
       p_pdc_id: id,
       p_bounce_charges: Number(req.body?.bounce_charges || 0),
-      p_staff_id: req.staff!.staffUserId,
+      p_staff_id: staffUserId,
     });
     if (error) {
       res.status(409).json({ error: error.message });
@@ -774,7 +968,114 @@ phase4Router.post('/pdc/:id/status', requireStaffAuth, async (req: AuthedRequest
     return;
   }
 
-  await supabase.from('pdc_cheques').update({ status: nextStatus }).eq('id', id).eq('client_id', req.staff!.clientId);
+  if (nextStatus === 'cleared') {
+    const { data: pdc, error: pdcErr } = await supabase
+      .from('pdc_cheques')
+      .select('id, party_id, bank_account_id, cheque_number, drawer_bank, cheque_date, amount, book_type, status, linked_voucher_id')
+      .eq('id', id)
+      .eq('client_id', clientId)
+      .maybeSingle();
+
+    if (pdcErr || !pdc) {
+      res.status(404).json({ error: 'PDC cheque not found' });
+      return;
+    }
+    if (pdc.status === 'cleared') {
+      res.json({ ok: true, status: 'cleared', voucher_id: pdc.linked_voucher_id || null, alreadyCleared: true });
+      return;
+    }
+    if (pdc.status === 'bounced') {
+      res.status(409).json({ error: 'Cannot clear a bounced cheque' });
+      return;
+    }
+
+    // Resolve target bank account (prefer bank/upi over cash)
+    let bankAccountId: string | null = (req.body?.bank_account_id as string | null) || (pdc.bank_account_id as string | null) || null;
+    if (!bankAccountId) {
+      const { data: accts } = await supabase
+        .from('bank_accounts')
+        .select('id, account_type')
+        .eq('client_id', clientId)
+        .eq('is_active', true)
+        .order('created_at', { ascending: true });
+      const list = (accts || []) as Array<{ id: string; account_type: string }>;
+      const preferred = list.find((a) => a.account_type === 'bank') || list.find((a) => a.account_type === 'upi') || list[0];
+      bankAccountId = preferred?.id || null;
+    }
+    if (!bankAccountId) {
+      res.status(400).json({ error: 'Add a Bank Account in Money tab before clearing this cheque' });
+      return;
+    }
+
+    const bookType = pdc.book_type === 'memo' ? 'memo' : 'gst';
+    const clearedDate = req.body?.cleared_date ? String(req.body.cleared_date).slice(0, 10) : istToday();
+    const amount = Number(pdc.amount || 0);
+
+    // Auto-FIFO allocate receipt against unpaid approved bills in the same book
+    const allocations: Array<{ document_id: string; amount: number }> = [];
+    const { data: unpaid } = await supabase
+      .from('documents')
+      .select('id, total_amount, paid_amount')
+      .eq('client_id', clientId)
+      .eq('party_id', pdc.party_id)
+      .eq('book_type', bookType)
+      .eq('status', 'approved')
+      .in('doc_type', ['invoice', 'challan'])
+      .order('created_at', { ascending: true });
+
+    let remaining = amount;
+    for (const d of unpaid || []) {
+      if (remaining <= 0.01) break;
+      const due = Math.max(0, Number(d.total_amount || 0) - Number(d.paid_amount || 0));
+      if (due <= 0.01) continue;
+      const take = Math.min(remaining, due);
+      allocations.push({ document_id: d.id, amount: Number(take.toFixed(2)) });
+      remaining -= take;
+    }
+
+    const { data: vchRes, error: vchErr } = await supabase.rpc('record_voucher_atomic', {
+      p_client_id: clientId,
+      p_voucher_type: 'receipt',
+      p_book_type: bookType,
+      p_voucher_date: clearedDate,
+      p_party_id: pdc.party_id,
+      p_bank_account_id: bankAccountId,
+      p_contra_to_account_id: null,
+      p_payment_mode: 'cheque',
+      p_reference_no: pdc.cheque_number || null,
+      p_expense_category: null,
+      p_amount: amount,
+      p_narration: `PDC Cleared — Chq #${pdc.cheque_number}${pdc.drawer_bank ? ` (${pdc.drawer_bank})` : ''}`,
+      p_idempotency_key: crypto.randomUUID(),
+      p_created_by: staffUserId,
+      p_pending_handover: false,
+      p_allocations: allocations,
+    });
+
+    if (vchErr) {
+      res.status(409).json({ error: `Could not post cheque receipt voucher: ${vchErr.message}` });
+      return;
+    }
+
+    const rpcObj = (vchRes && typeof vchRes === 'object' ? vchRes : null) as Record<string, unknown> | null;
+    const voucherId = typeof rpcObj?.voucher_id === 'string' ? rpcObj.voucher_id : null;
+    const voucherNumber = typeof rpcObj?.voucher_number === 'string' ? rpcObj.voucher_number : null;
+
+    await supabase
+      .from('pdc_cheques')
+      .update({
+        status: 'cleared',
+        bank_account_id: bankAccountId,
+        ...(voucherId ? { linked_voucher_id: voucherId } : {}),
+      })
+      .eq('id', id)
+      .eq('client_id', clientId);
+
+    res.json({ ok: true, status: 'cleared', voucher_id: voucherId, voucher_number: voucherNumber });
+    return;
+  }
+
+  await supabase.from('pdc_cheques').update({ status: nextStatus }).eq('id', id).eq('client_id', clientId);
   res.json({ ok: true, status: nextStatus });
 });
 
@@ -1644,14 +1945,18 @@ phase4Router.get('/reports/monthly-pulse', requireStaffAuth, async (req: AuthedR
   const [y, m] = monthParam.split('-').map(Number);
   const nextMonth = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
 
-  const [{ data: docs }, { data: purchases }, { data: expenses }, { tpl }] = await Promise.all([
+  const [{ data: docs }, dcLinksRes, { data: purchases }, { data: expenses }, { tpl }] = await Promise.all([
     supabase
       .from('documents')
-      .select('doc_type, total_amount, subtotal_taxable, total_cgst, total_sgst, total_igst')
+      .select('id, doc_type, total_amount, subtotal_taxable, total_cgst, total_sgst, total_igst')
       .eq('client_id', clientId)
       .eq('status', 'approved')
       .gte('created_at', `${monthStart}T00:00:00+05:30`)
       .lt('created_at', `${nextMonth}T00:00:00+05:30`),
+    supabase
+      .from('dc_invoice_links')
+      .select('dc_document_id, converted_amount')
+      .eq('client_id', clientId),
     supabase
       .from('purchase_bills')
       .select('taxable_amount, cgst_amount, sgst_amount, igst_amount, total_amount')
@@ -1669,6 +1974,13 @@ phase4Router.get('/reports/monthly-pulse', requireStaffAuth, async (req: AuthedR
     readTplSettings(supabase, clientId),
   ]);
 
+  const pulseConvertedByDc = new Map<string, number>();
+  if (!isMissingSchemaError(dcLinksRes.error)) {
+    for (const l of dcLinksRes.data || []) {
+      pulseConvertedByDc.set(l.dc_document_id, (pulseConvertedByDc.get(l.dc_document_id) || 0) + Number(l.converted_amount || 0));
+    }
+  }
+
   let gstSales = 0;
   let memoSales = 0;
   let returnsVal = 0;
@@ -1682,7 +1994,8 @@ phase4Router.get('/reports/monthly-pulse', requireStaffAuth, async (req: AuthedR
       gstSales += amt;
       outputGst += Number(d.total_cgst || 0) + Number(d.total_sgst || 0) + Number(d.total_igst || 0);
     } else {
-      memoSales += amt;
+      const conv = d.doc_type === 'challan' ? (pulseConvertedByDc.get(d.id) || 0) : 0;
+      memoSales += Math.max(0, amt - conv);
     }
   }
 
@@ -1755,7 +2068,7 @@ phase4Router.get('/reports/trial-balance', requireStaffAuth, async (req: AuthedR
     supabase.from('dc_invoice_links').select('dc_document_id, converted_amount').eq('client_id', clientId),
     supabase.from('vouchers').select('party_id, voucher_type, payment_mode, amount').eq('client_id', clientId).eq('approval_status', 'approved'),
     supabase.from('purchase_bills').select('supplier_party_id, supplier_name, taxable_amount, cgst_amount, sgst_amount, igst_amount, total_amount').eq('client_id', clientId),
-    supabase.from('bank_accounts').select('account_name, current_balance').eq('client_id', clientId).eq('is_active', true),
+    supabase.from('bank_accounts').select('account_name, account_type, current_balance').eq('client_id', clientId).eq('is_active', true),
     readTplSettings(supabase, clientId),
   ]);
 
@@ -1827,15 +2140,11 @@ phase4Router.get('/reports/trial-balance', requireStaffAuth, async (req: AuthedR
   }
 
   let expensesDr = 0;
-  let cashNet = 0;
   for (const v of vouchers || []) {
     const amt = Number(v.amount || 0);
-    const isCash = v.payment_mode === 'cash';
     if (v.voucher_type === 'receipt') {
-      if (isCash) cashNet += amt;
       if (v.party_id) debtorBal.set(v.party_id, (debtorBal.get(v.party_id) || 0) - amt);
     } else if (v.voucher_type === 'payment') {
-      if (isCash) cashNet -= amt;
       const p = v.party_id ? partyById.get(v.party_id) : null;
       if (p?.party_type === 'supplier') {
         supplierBal.set(`id:${p.id}`, (supplierBal.get(`id:${p.id}`) || 0) - amt);
@@ -1844,9 +2153,11 @@ phase4Router.get('/reports/trial-balance', requireStaffAuth, async (req: AuthedR
       }
     } else if (v.voucher_type === 'expense') {
       expensesDr += amt;
-      if (isCash) cashNet -= amt;
     }
   }
+
+  const jvs = Array.isArray(tpl.journal_vouchers) ? (tpl.journal_vouchers as JvBalanceEntry[]) : [];
+  applyJvsToPartyMaps(jvs, (parties || []) as Array<{ id: string; name: string; party_type: string }>, debtorBal, supplierBal);
 
   for (const bal of debtorBal.values()) {
     if (bal > 0.01) sundryDebtorsDr += bal;
@@ -1858,13 +2169,18 @@ phase4Router.get('/reports/trial-balance', requireStaffAuth, async (req: AuthedR
     if (bal > 0.01) sundryCreditorsCr += bal;
   }
 
-  const bankTotal = (banks || []).reduce((s, b) => s + Number(b.current_balance || 0), 0);
+  const cashTotal = (banks || [])
+    .filter((b) => b.account_type === 'cash')
+    .reduce((s, b) => s + Number(b.current_balance || 0), 0);
+  const bankTotal = (banks || [])
+    .filter((b) => b.account_type !== 'cash')
+    .reduce((s, b) => s + Number(b.current_balance || 0), 0);
 
   const r2 = (n: number) => Math.round(n * 100) / 100;
   const rows = [
     { group: 'Sundry Debtors (Receivables)', debit: r2(sundryDebtorsDr), credit: r2(customerAdvancesCr) },
     { group: 'Sundry Creditors (Payables)', debit: 0, credit: r2(sundryCreditorsCr) },
-    { group: 'Cash-in-Hand (Galla)', debit: cashNet >= 0 ? r2(cashNet) : 0, credit: cashNet < 0 ? r2(Math.abs(cashNet)) : 0 },
+    { group: 'Cash-in-Hand (Galla)', debit: cashTotal >= 0 ? r2(cashTotal) : 0, credit: cashTotal < 0 ? r2(Math.abs(cashTotal)) : 0 },
     { group: 'Bank Accounts', debit: bankTotal >= 0 ? r2(bankTotal) : 0, credit: bankTotal < 0 ? r2(Math.abs(bankTotal)) : 0 },
     { group: 'Sales Accounts (Net)', debit: 0, credit: r2(Math.max(0, salesTaxableCr)) },
     { group: 'Purchase Accounts (Net)', debit: r2(Math.max(0, purchaseTaxableDr)), credit: 0 },
@@ -2550,7 +2866,7 @@ phase4Router.get('/reports/balance-sheet', requireStaffAuth, async (req: AuthedR
     { data: batches },
     { tpl },
   ] = await Promise.all([
-    supabase.from('parties').select('id, party_type, opening_balance').eq('client_id', clientId).eq('is_active', true),
+    supabase.from('parties').select('id, name, party_type, opening_balance').eq('client_id', clientId).eq('is_active', true),
     supabase
       .from('documents')
       .select('id, party_id, doc_type, subtotal_taxable, total_cgst, total_sgst, total_igst, total_amount')
@@ -2572,7 +2888,7 @@ phase4Router.get('/reports/balance-sheet', requireStaffAuth, async (req: AuthedR
       .eq('client_id', clientId)
       .gte('bill_date', start)
       .lte('bill_date', end),
-    supabase.from('bank_accounts').select('current_balance').eq('client_id', clientId).eq('is_active', true),
+    supabase.from('bank_accounts').select('account_type, current_balance').eq('client_id', clientId).eq('is_active', true),
     supabase.from('client_items').select('id, avg_cost_rate, last_purchase_rate').eq('client_id', clientId).eq('is_active', true),
     supabase.from('item_batches').select('item_id, qty_available').eq('client_id', clientId),
     readTplSettings(supabase, clientId),
@@ -2658,23 +2974,28 @@ phase4Router.get('/reports/balance-sheet', requireStaffAuth, async (req: AuthedR
   }
 
   let expenses = 0;
-  let cashInHand = 0;
   for (const v of vouchers || []) {
     const amt = Number(v.amount || 0);
-    const isCash = v.payment_mode === 'cash';
     if (v.voucher_type === 'receipt') {
-      if (isCash) cashInHand += amt;
       if (v.party_id) debtorBal.set(v.party_id, (debtorBal.get(v.party_id) || 0) - amt);
     } else if (v.voucher_type === 'payment') {
-      if (isCash) cashInHand -= amt;
       const pType = v.party_id ? partyTypeMap.get(v.party_id) : null;
       if (pType === 'supplier') supplierBal.set(`id:${v.party_id}`, (supplierBal.get(`id:${v.party_id}`) || 0) - amt);
       else if (v.party_id) debtorBal.set(v.party_id, (debtorBal.get(v.party_id) || 0) + amt);
     } else if (v.voucher_type === 'expense') {
       expenses += amt;
-      if (isCash) cashInHand -= amt;
     }
   }
+
+  const jvs = Array.isArray(tpl.journal_vouchers) ? (tpl.journal_vouchers as JvBalanceEntry[]) : [];
+  applyJvsToPartyMaps(
+    jvs,
+    (parties || []) as Array<{ id: string; name: string; party_type: string }>,
+    debtorBal,
+    supplierBal,
+    start,
+    end
+  );
 
   let sundryDebtors = 0;
   let customerAdvances = 0;
@@ -2688,7 +3009,12 @@ phase4Router.get('/reports/balance-sheet', requireStaffAuth, async (req: AuthedR
     if (bal > 0.01) sundryCreditors += bal;
   }
 
-  const bankBalance = (banks || []).reduce((s, b) => s + Number(b.current_balance || 0), 0);
+  const cashInHand = (banks || [])
+    .filter((b) => b.account_type === 'cash')
+    .reduce((s, b) => s + Number(b.current_balance || 0), 0);
+  const bankBalance = (banks || [])
+    .filter((b) => b.account_type !== 'cash')
+    .reduce((s, b) => s + Number(b.current_balance || 0), 0);
 
   const rcmTds = Array.isArray(tpl.rcm_tds_entries)
     ? (tpl.rcm_tds_entries as Array<{ entry_type?: string; date?: string; tax_amount?: number }>)
