@@ -32,17 +32,6 @@ export interface StaffProfile {
   clients?: ClientRecord | ClientRecord[] | null;
 }
 
-export interface MasterCatalogItem {
-  id: string;
-  category: string;
-  brand: string;
-  item_name: string;
-  hsn_code: string | null;
-  gst_rate: number | null;
-  base_uom: string;
-  specs?: Record<string, unknown> | null;
-}
-
 export interface ItemBatch {
   id: string;
   item_id: string;

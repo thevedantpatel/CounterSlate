@@ -18,7 +18,7 @@ import {
 import { formatINR } from '@/lib/format';
 import { useStaff } from '@/components/AuthGate';
 import { useToast } from '@/components/ui/ToastContext';
-import { ClientItem, MasterCatalogItem } from '@/lib/types';
+import { ClientItem } from '@/lib/types';
 import { MaterialSwatch } from '@/components/ui/MaterialSwatch';
 import { AddSkuModal } from '@/components/modals/AddSkuModal';
 import { OffcutRackModal } from '@/components/stock/OffcutRackModal';
@@ -80,9 +80,6 @@ function StockPageContent() {
 
   const [items, setItems] = useState<ClientItem[]>(
     () => readFastCache<ClientItem[]>(`items:${staff.client_id}`) || []
-  );
-  const [masterCatalog, setMasterCatalog] = useState<MasterCatalogItem[]>(
-    () => readFastCache<MasterCatalogItem[]>('master_catalog') || []
   );
   const [filter, setFilter] = useState<string>(searchParams.get('filter') || 'all');
   const [query, setQuery] = useState<string>(searchParams.get('q') || '');
@@ -169,22 +166,16 @@ function StockPageContent() {
       return;
     }
     if (!supabase) return;
-    const [{ data: ci }, { data: mc }] = await Promise.all([
-      supabase
-        .from('client_items')
-        .select('*, item_batches(*)')
-        .eq('client_id', staff.client_id)
-        .eq('is_active', true)
-        .order('created_at', { ascending: false }),
-      supabase.from('master_catalog').select('*').order('brand', { ascending: true }),
-    ]);
+    const { data: ci } = await supabase
+      .from('client_items')
+      .select('*, item_batches(*)')
+      .eq('client_id', staff.client_id)
+      .eq('is_active', true)
+      .order('created_at', { ascending: false });
 
     const nextItems = (ci || []) as ClientItem[];
-    const nextCatalog = (mc || []) as MasterCatalogItem[];
     setItems(nextItems);
-    setMasterCatalog(nextCatalog);
     writeFastCache(`items:${staff.client_id}`, nextItems);
-    writeFastCache('master_catalog', nextCatalog);
     void refreshShellCounts();
     apiFetch<{ ok: boolean; godowns: Array<{ id: string; name: string; is_default?: boolean }> }>('/ops/godowns')
       .then((res) => {
@@ -724,7 +715,6 @@ function StockPageContent() {
           setAddModalOpen(false);
           setEditingItem(null);
         }}
-        masterCatalog={masterCatalog}
         existingCategories={items.map((i) => i.category)}
         onSaved={loadData}
       />

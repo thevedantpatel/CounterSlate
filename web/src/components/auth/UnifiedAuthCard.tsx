@@ -262,27 +262,6 @@ export function UnifiedAuthCard({
     }
   };
 
-  const handleLaunchpadSamples = async () => {
-    setLoading(true);
-    try {
-      const res = await apiFetch<{ ok: boolean; imported: number }>('/onboarding/load-samples', {
-        method: 'POST',
-      });
-      showToast(
-        res.imported > 0 ? `Loaded ${res.imported} sample items & stock!` : 'Workspace ready!',
-        'success'
-      );
-      if (onAuthenticated) await onAuthenticated();
-      router.push('/orders');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not load samples', 'error');
-      if (onAuthenticated) await onAuthenticated();
-      router.push('/orders');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleLaunchpadScan = async () => {
     if (onAuthenticated) await onAuthenticated();
     router.push('/stock');
@@ -606,25 +585,6 @@ export function UnifiedAuthCard({
               <p className="text-sm font-bold text-slate-900">Scan First Purchase Bill PDF</p>
               <p className="mt-0.5 text-xs text-slate-500">
                 Zero typing • Imports SKUs &amp; qty, strictly strips purchase rates
-              </p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            disabled={loading}
-            onClick={handleLaunchpadSamples}
-            className="flex w-full items-start gap-3 rounded-2xl border border-[#F2D5C8] bg-[#C85A32] p-4 text-left text-white shadow-md shadow-[#C85A32]/20 transition hover:bg-[#B24D28] disabled:opacity-50"
-          >
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white">
-              <Sparkles className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-sm font-bold">
-                {loading ? 'Loading 43 Master SKUs...' : 'Load 43 Master Interior SKUs'}
-              </p>
-              <p className="mt-0.5 text-xs text-orange-100">
-                Test WhatsApp AI orders, tile shade locking &amp; PDFs in 10 seconds
               </p>
             </div>
           </button>

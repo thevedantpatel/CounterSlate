@@ -1,12 +1,12 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { X, ChevronDown, ChevronUp, Sparkles, Plus } from 'lucide-react';
+import { X, ChevronDown, ChevronUp, Plus } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabase';
 import { apiFetch } from '@/lib/api';
 import { useStaff } from '@/components/AuthGate';
 import { useToast } from '@/components/ui/ToastContext';
-import { ClientItem, MasterCatalogItem } from '@/lib/types';
+import { ClientItem } from '@/lib/types';
 
 export const CORE_CATEGORIES: Array<{ id: string; label: string }> = [
   { id: 'plywood', label: 'Boards & Plywood (Ply, HDHMR, MDF, WPC)' },
@@ -21,7 +21,6 @@ export const CORE_CATEGORIES: Array<{ id: string; label: string }> = [
 interface AddSkuModalProps {
   open: boolean;
   onClose: () => void;
-  masterCatalog: MasterCatalogItem[];
   existingCategories?: string[];
   editingItem?: ClientItem | null;
   onSaved: () => Promise<void>;
@@ -30,7 +29,6 @@ interface AddSkuModalProps {
 export function AddSkuModal({
   open,
   onClose,
-  masterCatalog,
   existingCategories = [],
   editingItem = null,
   onSaved,
@@ -39,7 +37,7 @@ export function AddSkuModal({
   const { showToast } = useToast();
   const isEditing = Boolean(editingItem);
 
-  // Layer 1 (Category first -> filters Master Catalog templates)
+  // Layer 1 (Category first)
   const [category, setCategory] = useState('plywood');
   const [isAddingCategory, setIsAddingCategory] = useState(false);
   const [customCategory, setCustomCategory] = useState('');
@@ -130,15 +128,7 @@ export function AddSkuModal({
     );
   }, [existingCategories]);
 
-  const filteredMasterTemplates = useMemo(() => {
-    if (isAddingCategory) return [];
-    return masterCatalog.filter((m) => m.category.toLowerCase() === category.toLowerCase());
-  }, [masterCatalog, category, isAddingCategory]);
-
   if (!open) return null;
-
-  const activeCategoryLabel =
-    CORE_CATEGORIES.find((c) => c.id === category)?.label.split(' (')[0] || category;
 
   const resetForm = () => {
     setBrand('');
@@ -159,28 +149,6 @@ export function AddSkuModal({
     setGstRate('18');
     setSlangInput('');
     setSlangTags([]);
-  };
-
-  const applyTemplate = (m: MasterCatalogItem) => {
-    const specs = (m.specs || {}) as Record<string, unknown>;
-    setBrand(m.brand);
-    setItemName(m.item_name);
-    setBaseUom(m.base_uom);
-    setHsnCode(m.hsn_code || '');
-    setGstRate(String(m.gst_rate ?? 18));
-    if (typeof specs.mrp === 'number') setMrp(String(specs.mrp));
-    if (typeof specs.alt_uom === 'string') setAltUom(specs.alt_uom);
-    if (typeof specs.conversion_factor === 'number') {
-      setConvFactor(String(specs.conversion_factor));
-    }
-    setTrackShade(
-      typeof specs.track_batch_shade === 'boolean'
-        ? specs.track_batch_shade
-        : m.category === 'tiles' || m.category === 'laminates' || m.category === 'panels'
-    );
-    if (Array.isArray(specs.aliases)) {
-      setSlangTags(specs.aliases.map(String));
-    }
   };
 
   const addSlangTag = () => {
@@ -331,7 +299,7 @@ export function AddSkuModal({
             <p className="text-xs text-slate-500">
               {isEditing
                 ? 'Update name, category, brand, unit, or slang aliases'
-                : 'Pick category first to filter Master Catalog templates'}
+                : 'Add a product, board, hardware item, or service to your inventory'}
             </p>
           </div>
           <button
@@ -402,34 +370,6 @@ export function AddSkuModal({
               </select>
             )}
           </div>
-
-          {/* Step 2: Filtered Master Catalog Templates for Selected Category */}
-          {!isEditing && !isAddingCategory && filteredMasterTemplates.length > 0 && (
-            <div className="rounded-2xl border border-[#F2D5C8] bg-[#FBF1EC] p-3">
-              <label className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-[#C85A32]">
-                <Sparkles className="h-3.5 w-3.5" />
-                Quick-Fill from {activeCategoryLabel} ({filteredMasterTemplates.length} templates)
-              </label>
-              <select
-                key={category}
-                defaultValue=""
-                onChange={(e) => {
-                  const found = filteredMasterTemplates.find((m) => m.id === e.target.value);
-                  if (found) applyTemplate(found);
-                }}
-                className="w-full rounded-xl border border-[#F2D5C8] bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:outline-none"
-              >
-                <option value="">
-                  -- Pick a {activeCategoryLabel} template (optional) --
-                </option>
-                {filteredMasterTemplates.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.brand} — {m.item_name} ({m.base_uom} • {m.gst_rate ?? 18}% GST)
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
 
           {/* Layer 1 Fields */}
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
