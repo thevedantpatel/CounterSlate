@@ -30,7 +30,7 @@ import { DocumentRow } from '@/lib/types';
 type HistoryDoc = DocumentRow;
 
 type DateRange = 'all' | 'today' | 'week';
-type TypeFilter = 'all' | 'challan' | 'invoice' | 'return' | 'quotes' | 'sales_orders' | 'job_cards';
+type TypeFilter = 'all' | 'challan' | 'unbilled_dc' | 'invoice' | 'return' | 'quotes' | 'sales_orders' | 'job_cards';
 
 export default function OrderHistoryPage() {
   const { staff, client, pricingEnabled } = useStaff();
@@ -111,6 +111,17 @@ export default function OrderHistoryPage() {
     return `${firstLabel} +${rows.length - 1} more`;
   };
 
+  const hasUnbilledQty = (doc: HistoryDoc) => {
+    if (doc.doc_type !== 'challan') return false;
+    const rows = doc.document_items || [];
+    if (rows.length === 0) return true;
+    return rows.some(
+      (r) => Number(r.qty || 0) > Number((r as { converted_qty?: number }).converted_qty || 0) + 0.001
+    );
+  };
+
+  const unbilledDcCount = useMemo(() => docs.filter(hasUnbilledQty).length, [docs]);
+
   const filteredDocs = useMemo(() => {
     const q = query.trim().toLowerCase();
     const now = new Date();
@@ -118,7 +129,11 @@ export default function OrderHistoryPage() {
     const startOfWeek = startOfToday - 6 * 24 * 60 * 60 * 1000;
 
     return docs.filter((doc) => {
-      if (typeFilter !== 'all' && doc.doc_type !== typeFilter) return false;
+      if (typeFilter === 'unbilled_dc') {
+        if (!hasUnbilledQty(doc)) return false;
+      } else if (typeFilter !== 'all' && doc.doc_type !== typeFilter) {
+        return false;
+      }
 
       const ts = new Date(doc.created_at).getTime();
       if (dateRange === 'today' && ts < startOfToday) return false;
@@ -427,7 +442,12 @@ export default function OrderHistoryPage() {
             [
               { id: 'all', label: 'All Types' },
               { id: 'challan', label: 'Challans (2-Copy A4)' },
-              ...(pricingEnabled ? [{ id: 'invoice' as const, label: 'GST Bills' }] : []),
+              ...(pricingEnabled
+                ? [
+                    { id: 'unbilled_dc' as const, label: `Unbilled DCs (${unbilledDcCount})` },
+                    { id: 'invoice' as const, label: 'GST Bills' },
+                  ]
+                : []),
               { id: 'return', label: 'Returns' },
             ] as const
           ).map((t) => (
