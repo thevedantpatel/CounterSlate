@@ -336,9 +336,70 @@ export default function OrderHistoryPage() {
         </div>
       </div>
 
-      {/* Filter Bar + Subtle Summary */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1 no-scrollbar sm:mx-0 sm:overflow-visible sm:px-0 sm:pb-0">
+      {/* Primary Workflow Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="-mx-1 flex items-center gap-1.5 overflow-x-auto rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] p-1 no-scrollbar sm:mx-0">
+          {(
+            [
+              {
+                id: 'bills',
+                label: 'Bills & DCs',
+                active: !['quotes', 'sales_orders', 'job_cards'].includes(typeFilter),
+                onClick: () => {
+                  if (['quotes', 'sales_orders', 'job_cards'].includes(typeFilter)) {
+                    setTypeFilter('all');
+                  }
+                },
+              },
+              {
+                id: 'quotes',
+                label: 'Quotations',
+                active: typeFilter === 'quotes',
+                onClick: () => setTypeFilter('quotes'),
+              },
+              {
+                id: 'sales_orders',
+                label: 'Sales Orders',
+                active: typeFilter === 'sales_orders',
+                onClick: () => setTypeFilter('sales_orders'),
+              },
+              {
+                id: 'job_cards',
+                label: 'Job Cards (CNC)',
+                active: typeFilter === 'job_cards',
+                onClick: () => setTypeFilter('job_cards'),
+              },
+            ] as const
+          ).map((wf) => (
+            <button
+              key={wf.id}
+              type="button"
+              onClick={wf.onClick}
+              className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                wf.active
+                  ? 'bg-[#111827] text-white shadow-sm'
+                  : 'text-[#5C6470] hover:bg-white hover:text-[#111827]'
+              }`}
+            >
+              {wf.label}
+            </button>
+          ))}
+        </div>
+
+        <p className="tabular-nums text-xs text-slate-500">
+          {typeFilter === 'quotes'
+            ? 'Estimates & Proforma'
+            : typeFilter === 'sales_orders'
+              ? 'Partial Dispatches'
+              : typeFilter === 'job_cards'
+                ? 'Workshop Queue'
+                : `${filteredDocs.length} ${filteredDocs.length === 1 ? 'order' : 'orders'}${pricingEnabled && totalValue > 0 ? ` · ${formatINR(totalValue)}` : ''}`}
+        </p>
+      </div>
+
+      {/* Sub-Filters (Date & Document Type) — shown only for Bills & DCs */}
+      {!['quotes', 'sales_orders', 'job_cards'].includes(typeFilter) && (
+        <div className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5 no-scrollbar sm:mx-0 sm:overflow-visible sm:px-0">
           {(
             [
               { id: 'all', label: 'All Time' },
@@ -368,9 +429,6 @@ export default function OrderHistoryPage() {
               { id: 'challan', label: 'Challans (2-Copy A4)' },
               ...(pricingEnabled ? [{ id: 'invoice' as const, label: 'GST Bills' }] : []),
               { id: 'return', label: 'Returns' },
-              { id: 'quotes', label: 'Quotations' },
-              { id: 'sales_orders', label: 'Sales Orders' },
-              { id: 'job_cards', label: 'Job Cards (CNC)' },
             ] as const
           ).map((t) => (
             <button
@@ -387,17 +445,7 @@ export default function OrderHistoryPage() {
             </button>
           ))}
         </div>
-
-        <p className="tabular-nums text-xs text-slate-500">
-          {typeFilter === 'quotes'
-            ? 'Estimates'
-            : typeFilter === 'sales_orders'
-              ? 'Partial Dispatches'
-              : typeFilter === 'job_cards'
-                ? 'Workshop Queue'
-                : `${filteredDocs.length} ${filteredDocs.length === 1 ? 'order' : 'orders'}${pricingEnabled && totalValue > 0 ? ` · ${formatINR(totalValue)}` : ''}`}
-        </p>
-      </div>
+      )}
 
       {selectedDcIds.length > 0 && typeFilter !== 'quotes' && typeFilter !== 'sales_orders' && typeFilter !== 'job_cards' && (
         <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#C85A32]/30 bg-[#FBF1EC] px-4 py-3">

@@ -35,7 +35,7 @@ import { OutstandingsPanel } from '@/components/money/OutstandingsPanel';
 import { DaybookPanel } from '@/components/money/DaybookPanel';
 import { BankMatcherPanel } from '@/components/money/BankMatcherPanel';
 import { PdcChequesPanel } from '@/components/money/PdcChequesPanel';
-import { SupplierPayablesPanel, OwnerMonthlyPulseAndJvPanel } from '@/components/money/OwnerPulseAndPayablesPanel';
+import { SupplierPayablesPanel } from '@/components/money/OwnerPulseAndPayablesPanel';
 
 type BookFilter = 'combined' | 'gst' | 'memo';
 type SubTab = 'activity' | 'outstandings' | 'payables' | 'daybook' | 'bank_match' | 'pdc' | 'galla' | 'banks';
@@ -1079,7 +1079,6 @@ export default function MoneyPage() {
               );
             })}
           </div>
-          <OwnerMonthlyPulseAndJvPanel />
         </div>
       )}
 

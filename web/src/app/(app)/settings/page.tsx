@@ -1,14 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Upload, Save, FileCheck2, ShieldCheck, Palette, Hash } from 'lucide-react';
+import Link from 'next/link';
+import { Upload, Save, FileCheck2, ShieldCheck, Palette, Hash, ArrowRight } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useStaff } from '@/components/AuthGate';
 import { useToast } from '@/components/ui/ToastContext';
 import { formatINR } from '@/lib/format';
-import { TallyExportV2Card } from '@/components/settings/TallyExportV2Card';
 import { StaffAndLangCard } from '@/components/settings/StaffAndLangCard';
-import { Gstr2bCard } from '@/components/settings/Gstr2bCard';
 import { BulkImportCard } from '@/components/settings/BulkImportCard';
 
 interface TemplateSettingsState {
@@ -1108,9 +1107,19 @@ export default function SettingsTemplatePage() {
       )}
 
       {settingsTab === 'ca' && (
-        <div className="space-y-4">
-          <TallyExportV2Card />
-          <Gstr2bCard />
+        <div className="rounded-2xl border border-[#E7E4DC] bg-white p-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-[#111827]">GST Reports, GSTR-2B &amp; Tally XML Exports</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              All statutory reports, GSTR-1 JSON, GSTR-2B matching, RCM/TDS, and Tally XML v2 now live in one place.
+            </p>
+          </div>
+          <Link
+            href="/reports?tab=gst"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#111827] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#C85A32]"
+          >
+            Open GST &amp; Reports <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
         </div>
       )}
 
@@ -1138,7 +1147,6 @@ export default function SettingsTemplatePage() {
               Download Full Shop Backup (Excel)
             </button>
           </div>
-          <StaffAndLangCard />
         </div>
       )}
     </div>

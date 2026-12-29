@@ -81,6 +81,7 @@ function StockPageContent() {
   const [items, setItems] = useState<ClientItem[]>(
     () => readFastCache<ClientItem[]>(`items:${staff.client_id}`) || []
   );
+  const [stockTab, setStockTab] = useState<'items' | 'godowns' | 'valuation'>('items');
   const [filter, setFilter] = useState<string>(searchParams.get('filter') || 'all');
   const [query, setQuery] = useState<string>(searchParams.get('q') || '');
   const [inlineMrp, setInlineMrp] = useState<Record<string, string>>({});
@@ -445,8 +446,37 @@ function StockPageContent() {
 
   return (
     <div className="space-y-3.5">
-      <GodownsAndDeadStockPanel />
-      {staff.role !== 'godown' && <StockValuationCard />}
+      {/* Clean Stock Sub-Navigation so Items & Search stay pinned at the top */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1 rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] p-1">
+          {(
+            [
+              { id: 'items', label: `Inventory Items (${items.length})` },
+              { id: 'godowns', label: 'Godowns & Transfers' },
+              ...(staff.role !== 'godown' ? [{ id: 'valuation' as const, label: 'Stock Valuation' }] : []),
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setStockTab(t.id)}
+              className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                stockTab === t.id
+                  ? 'bg-[#111827] text-white shadow-sm'
+                  : 'text-[#5C6470] hover:bg-white hover:text-[#111827]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {stockTab === 'godowns' && <GodownsAndDeadStockPanel />}
+      {stockTab === 'valuation' && staff.role !== 'godown' && <StockValuationCard />}
+
+      {stockTab === 'items' && (
+      <>
       {/* Top Action Row + Search Bar (pins stock list high on mobile) */}
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1">
@@ -471,10 +501,11 @@ function StockPageContent() {
           <button
             type="button"
             onClick={() => setPdfModalOpen(true)}
-            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
+            title="Quickly scan items & qty into stock (use Purchase page for full GST bill + ITC)"
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
           >
             <Camera className="h-3.5 w-3.5 text-[#C85A32]" />
-            Scan Bill
+            Quick Scan
           </button>
           <button
             type="button"
@@ -706,6 +737,8 @@ function StockPageContent() {
           </div>
         )}
       </div>
+      </>
+      )}
 
       {/* Add / Edit SKU Modal */}
       <AddSkuModal
