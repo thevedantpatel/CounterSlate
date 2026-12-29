@@ -19,6 +19,63 @@ import crypto from 'crypto';
 
 export const ordersRouter = Router();
 
+function resolveCustomDisplayLine(
+  ci: { item_name?: unknown; hsn_code?: unknown } | null | undefined,
+  shadeCode: unknown
+): { itemName: string; hsnCode: string | null; shadeCode: string | null } {
+  const rawName = ci?.item_name ? String(ci.item_name) : 'Item';
+  const rawShade = shadeCode ? String(shadeCode) : null;
+  if (rawName === '__CUSTOM__' && rawShade) {
+    const [desc, hsn] = rawShade.split('||');
+    return {
+      itemName: (desc || 'Custom Item').trim(),
+      hsnCode: hsn ? hsn.trim() : null,
+      shadeCode: null,
+    };
+  }
+  return {
+    itemName: rawName,
+    hsnCode: ci?.hsn_code ? String(ci.hsn_code) : null,
+    shadeCode: rawShade,
+  };
+}
+
+async function getOrCreateCustomServiceItemId(
+  supabase: NonNullable<ReturnType<typeof getSupabaseAdmin>>,
+  clientId: string
+): Promise<string> {
+  const { data: existing } = await supabase
+    .from('client_items')
+    .select('id')
+    .eq('client_id', clientId)
+    .eq('item_name', '__CUSTOM__')
+    .limit(1)
+    .maybeSingle();
+
+  if (existing?.id) return existing.id as string;
+
+  const basePayload: Record<string, unknown> = {
+    client_id: clientId,
+    item_name: '__CUSTOM__',
+    category: 'custom',
+    base_uom: 'pcs',
+    gst_rate: 18,
+    is_service: true,
+    is_active: false,
+    track_batch_shade: false,
+  };
+
+  let ins = await supabase.from('client_items').insert(basePayload).select('id').single();
+  if (ins.error && isMissingSchemaError(ins.error)) {
+    delete basePayload.is_service;
+    ins = await supabase.from('client_items').insert(basePayload).select('id').single();
+  }
+  if (ins.error || !ins.data) {
+    throw new Error(ins.error?.message || 'Could not initialize custom billing item');
+  }
+  return ins.data.id as string;
+}
+
 const checkDuplicateSchema = z.object({
   party_id: z.string().uuid(),
   items: z.array(z.object({ item_id: z.string().uuid(), qty: z.number().positive() })).min(1),
@@ -33,6 +90,7 @@ const createOrderSchema = z.object({
   wa_draft_id: z.string().uuid().nullable().optional(),
   allow_msp_override: z.boolean().optional(),
   allow_credit_override: z.boolean().optional(),
+  skip_stock_deduction: z.boolean().optional(),
   tax_inclusive: z.boolean().optional(),
   extra_charges: z
     .object({
@@ -183,7 +241,7 @@ ordersRouter.post('/', requireStaffAuth, async (req: AuthedRequest, res: Respons
         .eq('party_id', body.party_id),
       supabase
         .from('client_items')
-        .select('id, item_name, brand, category, base_uom, mrp, min_selling_price, gst_rate, secondary_uom, uom_conversion_factor, is_service')
+        .select('id, item_name, brand, category, hsn_code, base_uom, mrp, min_selling_price, gst_rate, secondary_uom, uom_conversion_factor, is_service')
         .eq('client_id', clientId)
         .in(
           'id',
@@ -196,6 +254,7 @@ ordersRouter.post('/', requireStaffAuth, async (req: AuthedRequest, res: Respons
     item_name: string;
     brand: string | null;
     category: string | null;
+    hsn_code?: string | null;
     base_uom?: string | null;
     mrp: number | null;
     min_selling_price: number | null;
@@ -207,13 +266,13 @@ ordersRouter.post('/', requireStaffAuth, async (req: AuthedRequest, res: Respons
   if (isMissingSchemaError(catalogRes.error)) {
     const fb1 = await supabase
       .from('client_items')
-      .select('id, item_name, brand, category, base_uom, mrp, min_selling_price, gst_rate, secondary_uom, uom_conversion_factor')
+      .select('id, item_name, brand, category, hsn_code, base_uom, mrp, min_selling_price, gst_rate, secondary_uom, uom_conversion_factor')
       .eq('client_id', clientId)
       .in('id', body.items.map((i) => i.item_id));
     if (isMissingSchemaError(fb1.error)) {
       const fb2 = await supabase
         .from('client_items')
-        .select('id, item_name, brand, category, base_uom, mrp, min_selling_price, gst_rate')
+        .select('id, item_name, brand, category, hsn_code, base_uom, mrp, min_selling_price, gst_rate')
         .eq('client_id', clientId)
         .in('id', body.items.map((i) => i.item_id));
       catalogItems = (fb2.data || []) as typeof catalogItems;
@@ -228,6 +287,10 @@ ordersRouter.post('/', requireStaffAuth, async (req: AuthedRequest, res: Respons
   }
 
   const orderDefaultGodownId = body.godown_id || (await getDefaultGodownId(supabase, clientId));
+  const skipStock = Boolean(body.skip_stock_deduction);
+  const customServiceItemId = skipStock
+    ? await getOrCreateCustomServiceItemId(supabase, clientId)
+    : null;
 
   const clientTpl = (client.template_settings as Record<string, unknown> | null) || {};
   const pricingEnabled = clientTpl.pricing_enabled !== false;
@@ -272,7 +335,8 @@ ordersRouter.post('/', requireStaffAuth, async (req: AuthedRequest, res: Respons
 
     let resolvedBatchId: string | null = line.batch_id || null;
     let resolvedGodownId: string | null = line.godown_id || body.godown_id || null;
-    if (sku.is_service) {
+    const isNonStock = Boolean(sku.is_service || skipStock);
+    if (isNonStock) {
       resolvedBatchId = null;
       resolvedGodownId = null;
     } else if (!resolvedBatchId) {
@@ -290,14 +354,20 @@ ordersRouter.post('/', requireStaffAuth, async (req: AuthedRequest, res: Respons
       resolvedGodownId = orderDefaultGodownId;
     }
 
+    const targetItemId = skipStock && customServiceItemId ? customServiceItemId : sku.id;
+    const targetShadeCode =
+      skipStock && customServiceItemId
+        ? `${sku.item_name}${line.shade_code ? ` [${line.shade_code}]` : ''}||${sku.hsn_code || ''}`
+        : line.shade_code || null;
+
     if (!pricingEnabled) {
       totalQty += effectiveQty;
       computedLines.push({
         client_id: clientId,
-        item_id: sku.id,
+        item_id: targetItemId,
         batch_id: resolvedBatchId,
         godown_id: resolvedGodownId,
-        shade_code: line.shade_code || null,
+        shade_code: targetShadeCode,
         qty: effectiveQty,
         uom: effectiveUom,
         mrp: 0,
@@ -346,10 +416,10 @@ ordersRouter.post('/', requireStaffAuth, async (req: AuthedRequest, res: Respons
 
     computedLines.push({
       client_id: clientId,
-      item_id: sku.id,
+      item_id: targetItemId,
       batch_id: resolvedBatchId,
       godown_id: resolvedGodownId,
-      shade_code: line.shade_code || null,
+      shade_code: targetShadeCode,
       qty: effectiveQty,
       uom: effectiveUom,
       mrp: pricing.mrp,
@@ -596,10 +666,11 @@ ordersRouter.post('/approve', requireStaffAuth, async (req: AuthedRequest, res: 
       signatureBuffer,
       items: lines.map((l: Record<string, unknown>) => {
         const ci = Array.isArray(l.client_items) ? l.client_items[0] : (l.client_items as Record<string, unknown> | null);
+        const disp = resolveCustomDisplayLine(ci as { item_name?: unknown; hsn_code?: unknown } | null, l.shade_code);
         return {
-          itemName: String(ci?.item_name || 'Item'),
-          hsnCode: ci?.hsn_code ? String(ci.hsn_code) : null,
-          shadeCode: l.shade_code ? String(l.shade_code) : null,
+          itemName: disp.itemName,
+          hsnCode: disp.hsnCode,
+          shadeCode: disp.shadeCode,
           qty: Number(l.qty),
           uom: String(l.uom),
           mrp: Number(l.mrp),
@@ -1194,16 +1265,17 @@ ordersRouter.get('/:id/print-html', requireStaffAuth, async (req: AuthedRequest,
   const rowsHtml = items
     .map((it) => {
       const ci = Array.isArray(it.client_items) ? it.client_items[0] : it.client_items;
-      const hasShade = Boolean(it.shade_code) && String(it.shade_code).trim().toUpperCase() !== 'DEFAULT';
-      const shadeSub = hasShade ? `<div class="muted">${escHtml(String(it.shade_code))}</div>` : '';
+      const disp = resolveCustomDisplayLine(ci, it.shade_code);
+      const hasShade = Boolean(disp.shadeCode) && disp.shadeCode!.trim().toUpperCase() !== 'DEFAULT';
+      const shadeSub = hasShade ? `<div class="muted">${escHtml(disp.shadeCode!)}</div>` : '';
       return isThermal
         ? `<div class="t-item">
-            <div class="t-name">${escHtml(ci?.item_name || 'Item')}</div>
+            <div class="t-name">${escHtml(disp.itemName)}</div>
             ${shadeSub}
             <div class="t-row"><span>${it.qty} ${escHtml(it.uom)} × ₹${Number(it.unit_rate || 0).toFixed(2)}</span><span>₹${Number(it.line_total || 0).toFixed(2)}</span></div>
           </div>`
         : `<tr>
-            <td>${escHtml(ci?.item_name || 'Item')}${shadeSub}${ci?.hsn_code ? `<div class="muted">HSN ${escHtml(ci.hsn_code)}</div>` : ''}</td>
+            <td>${escHtml(disp.itemName)}${shadeSub}${disp.hsnCode ? `<div class="muted">HSN ${escHtml(disp.hsnCode)}</div>` : ''}</td>
             <td class="r">${it.qty} ${escHtml(it.uom)}</td>
             <td class="r">₹${Number(it.unit_rate || 0).toFixed(2)}</td>
             <td class="r">${Number(it.gst_rate || 0)}%</td>
@@ -1280,4 +1352,327 @@ ordersRouter.get('/:id/print-html', requireStaffAuth, async (req: AuthedRequest,
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.send(html);
+});
+
+const customBillSchema = z.object({
+  doc_type: z.enum(['invoice', 'challan']).default('invoice'),
+  party_id: z.string().uuid().nullable().optional(),
+  custom_party_name: z.string().optional(),
+  custom_party_phone: z.string().nullable().optional(),
+  custom_party_gstin: z.string().nullable().optional(),
+  custom_party_state: z.string().nullable().optional(),
+  tax_inclusive: z.boolean().optional(),
+  extra_charges: z
+    .object({
+      freight: z.number().nonnegative().optional(),
+      round_off: z.number().optional(),
+    })
+    .optional(),
+  items: z
+    .array(
+      z.object({
+        description: z.string().min(1),
+        hsn_code: z.string().nullable().optional(),
+        qty: z.number().positive(),
+        uom: z.string().min(1).default('pcs'),
+        unit_rate: z.number().nonnegative(),
+        gst_rate: z.number().min(0).max(28).default(18),
+      })
+    )
+    .min(1),
+  instant_cash: z
+    .object({
+      bank_account_id: z.string().uuid(),
+      payment_mode: z.enum(['cash', 'upi', 'neft_rtgs', 'cheque', 'card']).default('cash'),
+      reference_no: z.string().nullable().optional(),
+    })
+    .nullable()
+    .optional(),
+});
+
+// POST /orders/custom — Freeform GST Bill or DC without requiring inventory items (ZERO stock deducted)
+ordersRouter.post('/custom', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  const parsed = customBillSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid custom bill data', details: parsed.error.flatten() });
+    return;
+  }
+
+  const supabase = getSupabaseAdmin()!;
+  const { clientId, staffUserId } = req.staff!;
+  const b = parsed.data;
+
+  const lockCheck = await checkGstPeriodLock(
+    supabase,
+    clientId,
+    b.doc_type === 'challan' ? 'memo' : 'gst',
+    new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  );
+  if (lockCheck.locked) {
+    res.status(403).json({
+      error: `GST period is locked until ${lockCheck.lockUntil}. Unlock in Settings → CA & GST.`,
+      code: 'GST_PERIOD_LOCKED',
+    });
+    return;
+  }
+
+  const { data: client } = await supabase
+    .from('clients')
+    .select('business_name, gstin, state, city, template_settings')
+    .eq('id', clientId)
+    .single();
+  if (!client) {
+    res.status(404).json({ error: 'Client not found' });
+    return;
+  }
+
+  let partyId = b.party_id || null;
+  let partyRow: { id: string; name: string; phone: string | null; gstin: string | null; state: string | null; address: string | null } | null = null;
+  if (partyId) {
+    const { data: existingP } = await supabase
+      .from('parties')
+      .select('id, name, phone, gstin, state, address')
+      .eq('id', partyId)
+      .eq('client_id', clientId)
+      .maybeSingle();
+    partyRow = existingP || null;
+  }
+
+  if (!partyRow) {
+    const buyerName = (b.custom_party_name || '').trim() || 'Walk-in Customer';
+    const { data: byName } = await supabase
+      .from('parties')
+      .select('id, name, phone, gstin, state, address')
+      .eq('client_id', clientId)
+      .ilike('name', buyerName)
+      .limit(1)
+      .maybeSingle();
+    if (byName) {
+      partyRow = byName;
+      partyId = byName.id;
+    } else {
+      const { data: newP, error: pErr } = await supabase
+        .from('parties')
+        .insert({
+          client_id: clientId,
+          name: buyerName,
+          party_type: 'walk_in',
+          phone: b.custom_party_phone?.trim() || null,
+          gstin: b.custom_party_gstin?.trim().toUpperCase() || null,
+          state: b.custom_party_state?.trim() || null,
+          is_active: true,
+        })
+        .select('id, name, phone, gstin, state, address')
+        .single();
+      if (pErr || !newP) {
+        res.status(500).json({ error: pErr?.message || 'Could not create buyer record' });
+        return;
+      }
+      partyRow = newP;
+      partyId = newP.id;
+    }
+  }
+
+  let customItemId: string;
+  try {
+    customItemId = await getOrCreateCustomServiceItemId(supabase, clientId);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Custom billing setup failed' });
+    return;
+  }
+
+  const sellerState = resolveGstStateCode(client.gstin, client.state, '');
+  const buyerState = resolveGstStateCode(
+    partyRow.gstin || b.custom_party_gstin,
+    partyRow.state || b.custom_party_state,
+    ''
+  );
+  const isInterstate = Boolean(sellerState && buyerState) && sellerState !== buyerState;
+
+  let subtotalTaxable = 0;
+  let totalCgst = 0;
+  let totalSgst = 0;
+  let totalIgst = 0;
+  let totalAmount = 0;
+
+  const lineRows = b.items.map((it) => {
+    const gstRate = b.doc_type === 'invoice' ? Number(it.gst_rate || 0) : 0;
+    const gross = Number(it.qty) * Number(it.unit_rate);
+    let taxable = gross;
+    let tax = 0;
+    if (b.tax_inclusive && gstRate > 0) {
+      taxable = gross / (1 + gstRate / 100);
+      tax = gross - taxable;
+    } else if (gstRate > 0) {
+      tax = (gross * gstRate) / 100;
+    }
+    const lineTotal = Math.round((taxable + tax) * 100) / 100;
+    const cgst = isInterstate ? 0 : Math.round((tax / 2) * 100) / 100;
+    const sgst = isInterstate ? 0 : Math.round((tax - cgst) * 100) / 100;
+    const igst = isInterstate ? Math.round(tax * 100) / 100 : 0;
+
+    subtotalTaxable += taxable;
+    totalCgst += cgst;
+    totalSgst += sgst;
+    totalIgst += igst;
+    totalAmount += lineTotal;
+
+    return {
+      client_id: clientId,
+      item_id: customItemId,
+      batch_id: null,
+      shade_code: `${it.description.trim()}||${(it.hsn_code || '').trim()}`,
+      qty: Number(it.qty),
+      uom: it.uom.trim() || 'pcs',
+      mrp: Number(it.unit_rate),
+      discount_pct: 0,
+      unit_rate: Number(it.unit_rate),
+      taxable_value: Math.round(taxable * 100) / 100,
+      gst_rate: gstRate,
+      cgst_amount: cgst,
+      sgst_amount: sgst,
+      igst_amount: igst,
+      line_total: lineTotal,
+    };
+  });
+
+  const freight = Math.max(0, Number(b.extra_charges?.freight || 0));
+  const roundOff = Number(b.extra_charges?.round_off || 0);
+  const finalTotal = Math.round((totalAmount + freight + roundOff) * 100) / 100;
+  const noteParts = ['Custom Bill (No Stock Deducted)'];
+  if (freight > 0) noteParts.push(`Freight ₹${freight}`);
+  if (Math.abs(roundOff) >= 0.01) noteParts.push(`Round-off ₹${roundOff}`);
+
+  const { data: doc, error: docErr } = await supabase
+    .from('documents')
+    .insert({
+      client_id: clientId,
+      doc_type: b.doc_type,
+      book_type: b.doc_type === 'challan' ? 'memo' : 'gst',
+      status: 'draft',
+      party_id: partyId,
+      idempotency_key: crypto.randomUUID(),
+      subtotal_taxable: Math.round(subtotalTaxable * 100) / 100,
+      total_cgst: Math.round(totalCgst * 100) / 100,
+      total_sgst: Math.round(totalSgst * 100) / 100,
+      total_igst: Math.round(totalIgst * 100) / 100,
+      total_amount: finalTotal,
+      return_note: noteParts.join(' · '),
+      created_by: staffUserId,
+    })
+    .select('*')
+    .single();
+
+  if (docErr || !doc) {
+    res.status(500).json({ error: docErr?.message || 'Failed to create custom bill' });
+    return;
+  }
+
+  const { error: lineErr } = await supabase
+    .from('document_items')
+    .insert(lineRows.map((l) => ({ ...l, document_id: doc.id })));
+  if (lineErr) {
+    await supabase.from('documents').delete().eq('id', doc.id).eq('client_id', clientId);
+    res.status(500).json({ error: lineErr.message });
+    return;
+  }
+
+  // Approve & assign sequential INV/DC number (deduct_stock_atomic skips __CUSTOM__ service item)
+  const { data: rpcRes, error: rpcErr } = await supabase.rpc('deduct_stock_atomic', {
+    p_client_id: clientId,
+    p_document_id: doc.id,
+    p_staff_user_id: staffUserId,
+  });
+  if (rpcErr) {
+    await supabase.from('documents').delete().eq('id', doc.id).eq('client_id', clientId);
+    res.status(409).json({ error: rpcErr.message });
+    return;
+  }
+
+  const docNumber = ((rpcRes as Record<string, unknown> | null)?.doc_number as string | null) || null;
+  const tpl = (client.template_settings as Record<string, unknown> | null) || null;
+  const [logoBuffer, signatureBuffer] = await Promise.all([
+    downloadCachedAsset(supabase, tpl?.logo_path),
+    downloadCachedAsset(supabase, tpl?.signature_path),
+  ]);
+
+  const pdfBuffer = await generateDocumentPdfBuffer({
+    docType: b.doc_type,
+    docNumber: docNumber || 'DRAFT',
+    docDate: String(doc.created_at).slice(0, 10),
+    businessName: client.business_name || 'Distributor',
+    businessGstin: client.gstin,
+    businessCity: client.city,
+    partyName: partyRow.name,
+    partyPhone: partyRow.phone,
+    partyGstin: partyRow.gstin || b.custom_party_gstin || null,
+    partyAddress: partyRow.address,
+    templateSettings: tpl,
+    logoBuffer,
+    signatureBuffer,
+    items: lineRows.map((l) => {
+      const disp = resolveCustomDisplayLine({ item_name: '__CUSTOM__' }, l.shade_code);
+      return {
+        itemName: disp.itemName,
+        hsnCode: disp.hsnCode,
+        shadeCode: null,
+        qty: l.qty,
+        uom: l.uom,
+        mrp: l.mrp,
+        discountPct: 0,
+        unitRate: l.unit_rate,
+        gstRate: l.gst_rate,
+        lineTotal: l.line_total,
+      };
+    }),
+    subtotalTaxable: Math.round(subtotalTaxable * 100) / 100,
+    totalCgst: Math.round(totalCgst * 100) / 100,
+    totalSgst: Math.round(totalSgst * 100) / 100,
+    totalIgst: Math.round(totalIgst * 100) / 100,
+    totalAmount: finalTotal,
+  });
+
+  const storagePath = `${clientId}/${doc.id}.pdf`;
+  const { error: uploadErr } = await supabase.storage
+    .from('documents')
+    .upload(storagePath, pdfBuffer, { contentType: 'application/pdf', upsert: true });
+  let signedPdfUrl: string | null = null;
+  if (!uploadErr) {
+    await supabase.from('documents').update({ pdf_path: storagePath }).eq('id', doc.id);
+    const { data: signed } = await supabase.storage
+      .from('documents')
+      .createSignedUrl(storagePath, 60 * 60 * 24 * 7);
+    signedPdfUrl = signed?.signedUrl || null;
+  }
+
+  let instantCashVoucher: Record<string, unknown> | null = null;
+  if (b.instant_cash && finalTotal > 0) {
+    const { data: vchData } = await supabase.rpc('record_voucher_atomic', {
+      p_client_id: clientId,
+      p_voucher_type: 'receipt',
+      p_book_type: b.doc_type === 'challan' ? 'memo' : 'gst',
+      p_voucher_date: new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10),
+      p_party_id: partyId,
+      p_bank_account_id: b.instant_cash.bank_account_id,
+      p_contra_to_account_id: null,
+      p_payment_mode: b.instant_cash.payment_mode,
+      p_reference_no: b.instant_cash.reference_no || null,
+      p_expense_category: null,
+      p_amount: finalTotal,
+      p_narration: `Instant counter payment for ${docNumber || 'custom bill'}`,
+      p_idempotency_key: crypto.randomUUID(),
+      p_created_by: staffUserId,
+      p_pending_handover: false,
+      p_allocations: [{ document_id: doc.id, amount: finalTotal }],
+    });
+    if (vchData) instantCashVoucher = vchData as Record<string, unknown>;
+  }
+
+  res.status(201).json({
+    ok: true,
+    document: doc,
+    doc_number: docNumber,
+    pdf_url: signedPdfUrl,
+    instant_cash_voucher: instantCashVoucher,
+  });
 });

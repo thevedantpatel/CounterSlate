@@ -11,6 +11,7 @@ import {
   AlertTriangle,
   ChevronUp,
   X,
+  RotateCcw,
 } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabase';
 import { apiFetch } from '@/lib/api';
@@ -36,6 +37,7 @@ import { MaterialSwatch } from '@/components/ui/MaterialSwatch';
 import { QuickPartyDrawer } from '@/components/modals/QuickPartyDrawer';
 import { DualPdfShareModal, ShareSheetPayload } from '@/components/orders/DualPdfShareModal';
 import { OrderSmartAssist } from '@/components/orders/OrderSmartAssist';
+import { QuickCustomBillForm } from '@/components/orders/QuickCustomBillForm';
 
 const CATEGORY_LABELS: Record<string, string> = {
   tiles: 'Tiles & Flooring',
@@ -43,7 +45,8 @@ const CATEGORY_LABELS: Record<string, string> = {
   laminates: 'Laminates',
   panels: 'Panels & Louvers',
   doors: 'Doors & Frames',
-  glue: 'Glue & Chem',
+  hardware: 'Hardware & Kitchen',
+  glue: 'Adhesives & Cement',
   tapes: 'Tapes & Guard',
 };
 
@@ -61,6 +64,9 @@ export default function NewOrderPage() {
   const [rules, setRules] = useState<PartyPricingRule[]>([]);
   const [loaded, setLoaded] = useState(() => Boolean(cachedParties || cachedItems));
 
+  const [orderFlow, setOrderFlow] = useState<'standard' | 'custom'>('standard');
+  const [skipStockDeduction, setSkipStockDeduction] = useState(false);
+  const [repeatingOrder, setRepeatingOrder] = useState(false);
   const [partyId, setPartyId] = useState('');
   const [partyCommissions, setPartyCommissions] = useState<Record<string, number>>({});
   const [searchQuery, setSearchQuery] = useState('');
@@ -245,6 +251,8 @@ export default function NewOrderPage() {
     let totalTax = 0;
     let totalUnits = 0;
     let totalCommAmount = 0;
+    let totalCost = 0;
+    let totalCostedSales = 0;
     const fallbackCommPct = selectedParty ? partyCommissions[selectedParty.id] || 0 : 0;
 
     for (const [itemId, qty] of entries) {
@@ -272,6 +280,15 @@ export default function NewOrderPage() {
       totalTax += calc.tax;
       totalUnits += qty;
 
+      const unitCost =
+        Number(sku.avg_cost_rate || 0) > 0
+          ? Number(sku.avg_cost_rate)
+          : Number(sku.last_purchase_rate || 0);
+      if (unitCost > 0) {
+        totalCost += unitCost * qty;
+        totalCostedSales += calc.taxable;
+      }
+
       const lineComm = resolveLineCommissionPct({
         item_id: sku.id,
         brand: sku.brand,
@@ -292,6 +309,12 @@ export default function NewOrderPage() {
     const commAmount = Math.round(totalCommAmount * 100) / 100;
     const commPct =
       totalTaxable > 0 ? Math.round((commAmount / totalTaxable) * 10000) / 100 : 0;
+    const hasMarginData = totalCost > 0;
+    const estMargin = hasMarginData ? Math.round((totalCostedSales - totalCost) * 100) / 100 : 0;
+    const marginPct =
+      hasMarginData && totalCostedSales > 0
+        ? Math.round((estMargin / totalCostedSales) * 1000) / 10
+        : 0;
 
     return {
       lineCount: entries.length,
@@ -305,6 +328,9 @@ export default function NewOrderPage() {
       grandTotal: finalTotal,
       commPct,
       commAmount,
+      hasMarginData,
+      estMargin,
+      marginPct,
     };
   }, [cart, items, selectedParty, rules, partyCommissions, selectedCommRules, taxInclusive, lineRateOverrides, lineDiscOverrides, freight, hamali, cutting, autoRoundOff, isInterstate]);
 
@@ -354,6 +380,7 @@ export default function NewOrderPage() {
       party_id: selectedParty.id,
       godown_id: dispatchGodownId || null,
       allow_credit_override: allowCreditOverride,
+      skip_stock_deduction: skipStockDeduction,
       doc_type: backendDocType,
       idempotency_key: idempotencyKey,
       tax_inclusive: taxInclusive,
@@ -520,23 +547,133 @@ export default function NewOrderPage() {
     }
   };
 
+  const handleRepeatLastOrder = async () => {
+    if (!selectedParty) return;
+    const supabase = getSupabaseBrowser();
+    if (!supabase) return;
+    setRepeatingOrder(true);
+    try {
+      const { data: lastDoc } = await supabase
+        .from('documents')
+        .select('doc_number, document_items(item_id, qty)')
+        .eq('client_id', staff.client_id)
+        .eq('party_id', selectedParty.id)
+        .eq('status', 'approved')
+        .in('doc_type', ['challan', 'invoice'])
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const lines = (lastDoc?.document_items || []) as Array<{ item_id: string; qty: number }>;
+      if (!lastDoc || lines.length === 0) {
+        showToast(`No previous order found for ${selectedParty.name}`, 'warning');
+        return;
+      }
+
+      const activeIds = new Set(items.map((i) => i.id));
+      const nextCart: Record<string, number> = {};
+      let added = 0;
+      for (const l of lines) {
+        if (activeIds.has(l.item_id) && Number(l.qty) > 0) {
+          nextCart[l.item_id] = (nextCart[l.item_id] || 0) + Number(l.qty);
+          added += 1;
+        }
+      }
+      if (added === 0) {
+        showToast('Previous order used custom/inactive items — add lines manually', 'warning');
+        return;
+      }
+      setCart(nextCart);
+      showToast(`Loaded ${added} item${added === 1 ? '' : 's'} from ${lastDoc.doc_number || 'last order'}!`, 'success');
+    } catch {
+      showToast('Could not load last order', 'error');
+    } finally {
+      setRepeatingOrder(false);
+    }
+  };
+
+  if (orderFlow === 'custom') {
+    return (
+      <div className="space-y-4">
+        <div className="inline-flex rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] p-1 text-xs font-bold">
+          <button
+            type="button"
+            onClick={() => setOrderFlow('standard')}
+            className="rounded-lg px-3.5 py-2 text-[#5C6470] hover:bg-white hover:text-[#111827]"
+          >
+            Standard Order
+          </button>
+          <button
+            type="button"
+            onClick={() => setOrderFlow('custom')}
+            className="rounded-lg bg-[#111827] px-3.5 py-2 text-white shadow-sm"
+          >
+            Quick Custom Bill (No Stock)
+          </button>
+        </div>
+
+        <QuickCustomBillForm
+          parties={parties}
+          cashAccountId={cashAccountId}
+          upiAccountId={upiAccountId}
+          onIssued={(payload) => setSharePayload(payload)}
+        />
+
+        <DualPdfShareModal payload={sharePayload} onClose={() => setSharePayload(null)} />
+      </div>
+    );
+  }
+
   return (
-    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] p-1 text-xs font-bold">
+          <button
+            type="button"
+            onClick={() => setOrderFlow('standard')}
+            className="rounded-lg bg-[#111827] px-3.5 py-2 text-white shadow-sm"
+          >
+            Standard Order
+          </button>
+          <button
+            type="button"
+            onClick={() => setOrderFlow('custom')}
+            className="rounded-lg px-3.5 py-2 text-[#5C6470] hover:bg-white hover:text-[#111827]"
+          >
+            Quick Custom Bill (No Stock)
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
       <div className="space-y-5 lg:col-span-8">
       {/* Step 1 — Select Buyer */}
       <section className="rounded-2xl border border-slate-200/80 bg-white p-5">
-        <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Step 1</p>
             <h2 className="text-sm font-semibold text-slate-900">Select Buyer</h2>
           </div>
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(true)}
-            className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-          >
-            <Plus className="h-3.5 w-3.5" /> Walk-In / Architect
-          </button>
+          <div className="flex items-center gap-2">
+            {selectedParty && (
+              <button
+                type="button"
+                disabled={repeatingOrder}
+                onClick={() => void handleRepeatLastOrder()}
+                className="inline-flex h-9 items-center gap-1 rounded-xl border border-[#F2D5C8] bg-[#FBF1EC] px-3 text-xs font-bold text-[#C85A32] transition hover:bg-[#F5E4DC] disabled:opacity-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {repeatingOrder ? 'Loading…' : 'Repeat Last'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              <Plus className="h-3.5 w-3.5" /> Walk-In / Architect
+            </button>
+          </div>
         </div>
 
         {!loaded ? (
@@ -1460,6 +1597,21 @@ export default function NewOrderPage() {
                     <span>Grand Total</span>
                     <span>{formatINR(cartSummary.grandTotal, true)}</span>
                   </div>
+                  {staff.role === 'owner' && cartSummary.hasMarginData && (
+                    <div className="flex justify-end pt-0.5">
+                      <span
+                        className={`tabular-nums inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          cartSummary.estMargin >= 0
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                            : 'bg-rose-50 text-rose-700 border border-rose-200/70'
+                        }`}
+                        title="Owner-only live margin estimate based on weighted avg purchase cost"
+                      >
+                        Est. Margin {cartSummary.estMargin >= 0 ? '+' : ''}
+                        {formatINR(cartSummary.estMargin)} ({cartSummary.marginPct}%)
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (
@@ -1523,6 +1675,16 @@ export default function NewOrderPage() {
                 </option>
               </select>
             )}
+
+            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] px-3 py-2 text-xs font-semibold text-[#111827]">
+              <span>Don&apos;t deduct inventory (bill only)</span>
+              <input
+                type="checkbox"
+                checked={skipStockDeduction}
+                onChange={(e) => setSkipStockDeduction(e.target.checked)}
+                className="h-4 w-4 accent-[#C85A32]"
+              />
+            </label>
 
             {pricingEnabled && (cashAccountId || upiAccountId) && (
               <div className="rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] px-3 py-2 space-y-2">
@@ -1591,6 +1753,7 @@ export default function NewOrderPage() {
       />
 
       <DualPdfShareModal payload={sharePayload} onClose={() => setSharePayload(null)} />
+      </div>
     </div>
   );
 }

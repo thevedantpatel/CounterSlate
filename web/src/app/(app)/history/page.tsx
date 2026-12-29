@@ -106,7 +106,12 @@ export default function OrderHistoryPage() {
     if (rows.length === 0) return 'No items';
     const first = rows[0];
     const ci = Array.isArray(first.client_items) ? first.client_items[0] : first.client_items;
-    const firstLabel = `${first.qty} ${first.uom} ${ci?.item_name || 'Item'}`;
+    const rawName = ci?.item_name || 'Item';
+    const displayName =
+      rawName === '__CUSTOM__'
+        ? String((first as { shade_code?: string | null }).shade_code || 'Custom Item').split('||')[0]
+        : rawName;
+    const firstLabel = `${first.qty} ${first.uom} ${displayName}`;
     if (rows.length === 1) return firstLabel;
     return `${firstLabel} +${rows.length - 1} more`;
   };

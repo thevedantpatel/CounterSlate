@@ -436,7 +436,8 @@ function StockPageContent() {
     { id: 'laminates', label: 'Laminates' },
     { id: 'panels', label: 'Panels & Louvers' },
     { id: 'doors', label: 'Doors & Frames' },
-    { id: 'glue', label: 'Glue & Chem' },
+    { id: 'hardware', label: 'Hardware & Kitchen' },
+    { id: 'glue', label: 'Adhesives & Cement' },
     { id: 'tapes', label: 'Tapes & Guard' },
     ...customCategories.map((c) => ({
       id: c,

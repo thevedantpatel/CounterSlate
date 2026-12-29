@@ -7,14 +7,16 @@ import { apiFetch } from '@/lib/api';
 import { useStaff } from '@/components/AuthGate';
 import { useToast } from '@/components/ui/ToastContext';
 import { ClientItem } from '@/lib/types';
+import { SmartInventoryBuilder } from '@/components/modals/SmartInventoryBuilder';
 
 export const CORE_CATEGORIES: Array<{ id: string; label: string }> = [
   { id: 'plywood', label: 'Boards & Plywood (Ply, HDHMR, MDF, WPC)' },
   { id: 'laminates', label: 'Laminates & Surface Overlays (HPL, Acrylic, Veneer)' },
   { id: 'doors', label: 'Doors, Moulded Skins & WPC Chowkats' },
+  { id: 'hardware', label: 'Hardware, Hinges, Channels & Kitchen Baskets' },
   { id: 'panels', label: 'Wall Panels, Louvers, UV Marble & T-Patti' },
   { id: 'tiles', label: 'Tiles & Flooring (GVT, SPC, HDF, Bamboo)' },
-  { id: 'glue', label: 'Adhesives, Tile Chemicals, Sealants & Coatings' },
+  { id: 'glue', label: 'Adhesives, Putty, Tile Grout & Cement' },
   { id: 'tapes', label: 'Edge Bands, Tapes & Floor Guard' },
 ];
 
@@ -36,6 +38,8 @@ export function AddSkuModal({
   const { staff, pricingEnabled } = useStaff();
   const { showToast } = useToast();
   const isEditing = Boolean(editingItem);
+  const [addMode, setAddMode] = useState<'single' | 'matrix' | 'table'>('single');
+  const [addSimilarNext, setAddSimilarNext] = useState(false);
 
   // Layer 1 (Category first)
   const [category, setCategory] = useState('plywood');
@@ -277,8 +281,15 @@ export function AddSkuModal({
     } else {
       showToast(`Added ${itemName.trim()} under ${finalCategory}`, 'success');
     }
-    resetForm();
     await onSaved();
+    if (addSimilarNext) {
+      setAddSimilarNext(false);
+      setItemName('');
+      setOpeningQty('');
+      setMrp('');
+      return;
+    }
+    resetForm();
     onClose();
   };
 
@@ -291,15 +302,15 @@ export function AddSkuModal({
         className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-slate-200/80 bg-white p-5 pb-[max(24px,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-3xl sm:pb-5"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between">
           <div>
             <h2 className="text-base font-bold text-slate-900">
-              {isEditing ? 'Edit SKU' : 'Add New SKU'}
+              {isEditing ? 'Edit SKU' : 'Add Inventory'}
             </h2>
             <p className="text-xs text-slate-500">
               {isEditing
                 ? 'Update name, category, brand, unit, or slang aliases'
-                : 'Add a product, board, hardware item, or service to your inventory'}
+                : 'Add one item, generate size/grade variants in bulk, or paste rows fast'}
             </p>
           </div>
           <button
@@ -311,6 +322,34 @@ export function AddSkuModal({
           </button>
         </div>
 
+        {!isEditing && (
+          <div className="mb-4 grid grid-cols-3 gap-1 rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] p-1 text-[11px] font-bold">
+            {(
+              [
+                { id: 'single', label: 'Single Item' },
+                { id: 'matrix', label: 'Smart Matrix' },
+                { id: 'table', label: 'Rapid Table' },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setAddMode(m.id)}
+                className={`rounded-lg py-1.5 transition ${
+                  addMode === m.id
+                    ? 'bg-[#111827] text-white shadow-sm'
+                    : 'text-[#5C6470] hover:bg-white hover:text-[#111827]'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!isEditing && addMode !== 'single' ? (
+          <SmartInventoryBuilder mode={addMode} onSaved={onSaved} onClose={onClose} />
+        ) : (
         <form onSubmit={handleSubmit} className="space-y-3.5">
           {/* Step 1: Category First (with + Add New Category option) */}
           <div>
@@ -596,23 +635,35 @@ export function AddSkuModal({
             </div>
           )}
 
-          <div className="flex items-center gap-2.5 pt-1">
+          <div className="flex flex-wrap items-center gap-2 pt-1">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               Cancel
             </button>
+            {!isEditing && (
+              <button
+                type="submit"
+                disabled={saving}
+                onClick={() => setAddSimilarNext(true)}
+                className="flex-1 rounded-xl border border-[#F2D5C8] bg-[#FBF1EC] py-2.5 px-3 text-xs font-bold text-[#C85A32] hover:bg-[#F5E4DC] disabled:opacity-50"
+              >
+                Save &amp; Add Similar
+              </button>
+            )}
             <button
               type="submit"
               disabled={saving}
-              className="flex-1 rounded-xl bg-[#C85A32] py-2.5 text-sm font-semibold text-white shadow-md shadow-[#C85A32]/20 disabled:opacity-50"
+              onClick={() => setAddSimilarNext(false)}
+              className="flex-1 rounded-xl bg-[#C85A32] py-2.5 px-3 text-xs font-bold text-white shadow-md shadow-[#C85A32]/20 disabled:opacity-50"
             >
               {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Save SKU'}
             </button>
           </div>
         </form>
+        )}
       </div>
     </div>
   );
