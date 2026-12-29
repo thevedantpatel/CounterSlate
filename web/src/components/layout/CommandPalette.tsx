@@ -27,14 +27,16 @@ interface CommandPaletteProps {
 
 const FEATURE_SHORTCUTS = [
   { label: 'New Direct Bill / DC', keywords: 'new order bill gst challan invoice', path: '/new-order', icon: PlusCircle },
-  { label: 'Sales Hub (Quotes, PI, SO, Bills)', keywords: 'sales quotation quote proforma sales order history eway', path: '/sales', icon: History },
+  { label: 'Quick Custom Bill (No Stock)', keywords: 'custom bill walkin no stock gst invoice freeform', path: '/new-order?mode=custom', icon: PlusCircle },
+  { label: 'Sales Hub (Quotes, PI, SO, Bills)', keywords: 'sales quotation quote proforma sales order history eway unbilled dc', path: '/sales', icon: History },
+  { label: 'CNC & Custom Job Cards', keywords: 'job card cnc carving custom door workshop', path: '/sales?tab=job_cards', icon: History },
   { label: 'Purchase Hub (PO, Bills, Payables)', keywords: 'purchase po supplier bill debit note payable', path: '/purchase', icon: Boxes },
-  { label: 'Money, Galla & Journal (JV)', keywords: 'money cash galla upi bank expense due receipt jv', path: '/money', icon: Wallet },
-  { label: 'GST & Reports (GSTR-3B, Tally XML)', keywords: 'reports gst gstr1 gstr2b gstr3b tally xml pnl profit', path: '/reports', icon: Settings },
+  { label: 'Money, Galla & Khata', keywords: 'money cash galla upi bank expense due receipt pdc', path: '/money', icon: Wallet },
+  { label: 'GST & Reports (BS, JV, Tally XML)', keywords: 'reports gst gstr1 gstr2b gstr3b tally xml pnl profit jv journal balance sheet trial balance audit', path: '/reports', icon: Settings },
   { label: 'Parties, Architects & CRM', keywords: 'parties customer dealer architect carpenter commission', path: '/parties', icon: Users },
-  { label: 'Stock, Godowns & Stock Audit', keywords: 'stock batch shade godown mrp dead stock audit', path: '/stock', icon: Boxes },
+  { label: 'Stock, Godowns & Offcuts', keywords: 'stock batch shade godown mrp dead stock audit offcut cut sheet hardware kitchen basket cement putty', path: '/stock', icon: Boxes },
   { label: 'Returns & Breakage Claims', keywords: 'returns damage breakage claim credit note', path: '/returns', icon: RotateCcw },
-  { label: 'Shop & Bill Settings', keywords: 'settings template logo staff language backup', path: '/settings', icon: Settings },
+  { label: 'Shop & Bill Settings', keywords: 'settings template logo staff language backup import', path: '/settings', icon: Settings },
 ];
 
 export function CommandPalette({ open, onClose, items }: CommandPaletteProps) {

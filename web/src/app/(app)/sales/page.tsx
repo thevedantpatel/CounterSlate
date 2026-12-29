@@ -25,7 +25,7 @@ export default function SalesHubPage() {
             href="/sales?tab=quotes&new=1"
             onClick={(e) => {
               e.preventDefault();
-              window.location.href = '/history?tab=quotes&new=1';
+              window.location.href = '/sales?tab=quotes&new=1';
             }}
             className="inline-flex items-center gap-1 rounded-xl border border-[#F0D2C5] bg-[#FBF1EC] px-3 py-2 text-xs font-bold text-[#C85A32]"
           >

@@ -57,34 +57,6 @@ export default function OrdersPage() {
   const [pasteModalOpen, setPasteModalOpen] = useState(false);
   const [approvingDocId, setApprovingDocId] = useState<string | null>(null);
   const [sharePayload, setSharePayload] = useState<ShareSheetPayload | null>(null);
-  const [ownerPulse, setOwnerPulse] = useState<{
-    todaySales: number;
-    moneyInToday: number;
-    pendingDrafts: number;
-    lowStockCount: number;
-  } | null>(null);
-
-  useEffect(() => {
-    if (staff.role === 'godown') return;
-    apiFetch<{
-      ok: boolean;
-      todaySales: number;
-      moneyInToday: number;
-      pendingDrafts: number;
-      lowStockCount: number;
-    }>('/ops/dashboard/today')
-      .then((res) => {
-        if (res?.ok) {
-          setOwnerPulse({
-            todaySales: Number(res.todaySales || 0),
-            moneyInToday: Number(res.moneyInToday || 0),
-            pendingDrafts: Number(res.pendingDrafts || 0),
-            lowStockCount: Number(res.lowStockCount || 0),
-          });
-        }
-      })
-      .catch(() => {});
-  }, [staff.role, docs.length, drafts.length]);
 
   const loadData = useCallback(async () => {
     const supabase = getSupabaseBrowser();
@@ -232,52 +204,6 @@ export default function OrdersPage() {
 
   return (
     <div className="space-y-4">
-      {staff.role !== 'godown' && ownerPulse && (
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          <Link
-            href="/sales"
-            className="rounded-2xl border border-[#E7E4DC] bg-white p-3.5 transition hover:border-[#C85A32]/50 hover:shadow-sm"
-          >
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Today&apos;s Sales</p>
-            <p className="tabular-nums mt-1 text-lg font-extrabold text-[#111827]">
-              {formatINR(ownerPulse.todaySales)}
-            </p>
-          </Link>
-          <Link
-            href="/money"
-            className="rounded-2xl border border-emerald-200/70 bg-emerald-50/50 p-3.5 transition hover:border-emerald-300 hover:shadow-sm"
-          >
-            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700/80">Money In Today</p>
-            <p className="tabular-nums mt-1 text-lg font-extrabold text-emerald-800">
-              {formatINR(ownerPulse.moneyInToday)}
-            </p>
-          </Link>
-          <button
-            type="button"
-            onClick={() => setView('drafts')}
-            className="rounded-2xl border border-[#F2D5C8] bg-[#FBF1EC]/70 p-3.5 text-left transition hover:border-[#C85A32] hover:shadow-sm"
-          >
-            <p className="text-[10px] font-bold uppercase tracking-wider text-[#C85A32]">Pending Drafts</p>
-            <p className="tabular-nums mt-1 text-lg font-extrabold text-[#111827]">
-              {ownerPulse.pendingDrafts}
-            </p>
-          </button>
-          <Link
-            href="/stock?filter=low_stock"
-            className={`rounded-2xl border p-3.5 transition hover:shadow-sm ${
-              ownerPulse.lowStockCount > 0
-                ? 'border-amber-200 bg-amber-50/60 hover:border-amber-300'
-                : 'border-[#E7E4DC] bg-white hover:border-slate-300'
-            }`}
-          >
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Low Stock</p>
-            <p className={`tabular-nums mt-1 text-lg font-extrabold ${ownerPulse.lowStockCount > 0 ? 'text-amber-700' : 'text-[#111827]'}`}>
-              {ownerPulse.lowStockCount}
-            </p>
-          </Link>
-        </div>
-      )}
-
       <AskBusinessBar />
 
       {staff.role !== 'godown' && (

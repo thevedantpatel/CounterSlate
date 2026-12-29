@@ -67,6 +67,13 @@ export default function NewOrderPage() {
   const [orderFlow, setOrderFlow] = useState<'standard' | 'custom'>('standard');
   const [skipStockDeduction, setSkipStockDeduction] = useState(false);
   const [repeatingOrder, setRepeatingOrder] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (new URLSearchParams(window.location.search).get('mode') === 'custom') {
+      setOrderFlow('custom');
+    }
+  }, []);
   const [partyId, setPartyId] = useState('');
   const [partyCommissions, setPartyCommissions] = useState<Record<string, number>>({});
   const [searchQuery, setSearchQuery] = useState('');
@@ -1365,6 +1372,20 @@ export default function NewOrderPage() {
                     <span>Total</span>
                     <span>{formatINR(cartSummary.grandTotal, true)}</span>
                   </div>
+                  {staff.role === 'owner' && cartSummary.hasMarginData && (
+                    <div className="flex justify-end pt-1">
+                      <span
+                        className={`tabular-nums rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          cartSummary.estMargin >= 0
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-rose-500/20 text-rose-300'
+                        }`}
+                      >
+                        Est. Margin {cartSummary.estMargin >= 0 ? '+' : ''}
+                        {formatINR(cartSummary.estMargin)} ({cartSummary.marginPct}%)
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (
@@ -1432,6 +1453,16 @@ export default function NewOrderPage() {
                   </option>
                 </select>
               )}
+
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-xs font-semibold text-white">
+                <span>Don&apos;t deduct inventory (bill only)</span>
+                <input
+                  type="checkbox"
+                  checked={skipStockDeduction}
+                  onChange={(e) => setSkipStockDeduction(e.target.checked)}
+                  className="h-4 w-4 accent-[#C85A32]"
+                />
+              </label>
 
               <div className="grid grid-cols-2 gap-2.5">
                 <button

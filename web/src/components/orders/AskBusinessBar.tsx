@@ -56,21 +56,21 @@ export function AskBusinessBar() {
     <div className="space-y-3 mb-5">
       {pulse && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <div className="rounded-2xl border border-[#E7E4DC] bg-white p-3">
-            <div className="text-[11px] text-slate-500">Today&apos;s Sales</div>
-            <div className="text-base font-bold text-[#111827] mt-0.5">{formatINR(pulse.todaySales)}</div>
-          </div>
-          <Link href="/money" className="rounded-2xl border border-[#E7E4DC] bg-white p-3 hover:border-[#C85A32]">
-            <div className="text-[11px] text-slate-500">Money In Today</div>
-            <div className="text-base font-bold text-emerald-700 mt-0.5">{formatINR(pulse.moneyInToday)}</div>
+          <Link href="/sales" className="rounded-2xl border border-[#E7E4DC] bg-white p-3 transition hover:border-[#C85A32]">
+            <div className="text-[11px] font-medium text-slate-500">Today&apos;s Sales</div>
+            <div className="tabular-nums text-base font-bold text-[#111827] mt-0.5">{formatINR(pulse.todaySales)}</div>
           </Link>
-          <Link href="/money" className="rounded-2xl border border-[#E7E4DC] bg-white p-3 hover:border-[#C85A32]">
-            <div className="text-[11px] text-slate-500">Pending Handovers</div>
-            <div className="text-base font-bold text-[#C85A32] mt-0.5">{pulse.pendingHandovers}</div>
+          <Link href="/money" className="rounded-2xl border border-[#E7E4DC] bg-white p-3 transition hover:border-[#C85A32]">
+            <div className="text-[11px] font-medium text-slate-500">Money In Today</div>
+            <div className="tabular-nums text-base font-bold text-emerald-700 mt-0.5">{formatINR(pulse.moneyInToday)}</div>
           </Link>
-          <Link href="/stock" className="rounded-2xl border border-[#E7E4DC] bg-white p-3 hover:border-[#C85A32]">
-            <div className="text-[11px] text-slate-500">Low Stock SKUs</div>
-            <div className="text-base font-bold text-amber-700 mt-0.5">{pulse.lowStockCount}</div>
+          <Link href="/money" className="rounded-2xl border border-[#E7E4DC] bg-white p-3 transition hover:border-[#C85A32]">
+            <div className="text-[11px] font-medium text-slate-500">Pending Handovers</div>
+            <div className="tabular-nums text-base font-bold text-[#C85A32] mt-0.5">{pulse.pendingHandovers}</div>
+          </Link>
+          <Link href="/stock?filter=low_stock" className="rounded-2xl border border-[#E7E4DC] bg-white p-3 transition hover:border-[#C85A32]">
+            <div className="text-[11px] font-medium text-slate-500">Low Stock SKUs</div>
+            <div className="tabular-nums text-base font-bold text-amber-700 mt-0.5">{pulse.lowStockCount}</div>
           </Link>
         </div>
       )}
