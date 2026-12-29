@@ -67,7 +67,7 @@ export function SmartInventoryBuilder({ mode, onSaved, onClose }: SmartInventory
   const [brand, setBrand] = useState('');
   const [defaultQty, setDefaultQty] = useState('');
   const [defaultMrp, setDefaultMrp] = useState('');
-  const [draftOverrides, setDraftOverrides] = useState<Record<string, { qty?: string; mrp?: string; removed?: boolean }>>({});
+  const [draftOverrides, setDraftOverrides] = useState<Record<string, { qty?: string; mrp?: string; removed?: boolean; name?: string }>>({});
 
   // Plywood state
   const [plyCore, setPlyCore] = useState('Gurjan');
@@ -117,6 +117,79 @@ export function SmartInventoryBuilder({ mode, onSaved, onClose }: SmartInventory
     { id: 'r3', brand: '', item_name: '', category: 'hardware', base_uom: 'pcs', qty: '', mrp: '' },
   ]);
 
+  // Extra user-added chips per group + inline "+ Add" input
+  const [extras, setExtras] = useState<Record<string, string[]>>({});
+  const [addingGroup, setAddingGroup] = useState<string | null>(null);
+  const [addText, setAddText] = useState('');
+
+  const sqftFromLabel = (label: string): number => {
+    const preset = PLYWOOD_SIZES.find((s) => s.label === label);
+    if (preset) return preset.sqft;
+    const m = label.match(/(\d+(?:\.\d+)?)\s*[×x*]\s*(\d+(?:\.\d+)?)/i);
+    return m ? Math.round(Number(m[1]) * Number(m[2]) * 100) / 100 : 32;
+  };
+
+  const chipClsFn = (active: boolean) =>
+    `rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+      active
+        ? 'border-[#C85A32] bg-[#C85A32] text-white'
+        : 'border-slate-200 bg-white text-slate-700 hover:border-[#C85A32]/50'
+    }`;
+
+  const renderGroup = (
+    id: string,
+    label: string,
+    base: string[],
+    selected: string[],
+    onToggle: (v: string) => void,
+    opts?: { fmt?: (x: string) => string; norm?: (x: string) => string }
+  ) => {
+    const all = [...base, ...(extras[id] || []).filter((x) => !base.includes(x))];
+    const commit = () => {
+      const raw = addText.trim();
+      setAddingGroup(null);
+      setAddText('');
+      if (!raw) return;
+      const v = opts?.norm ? opts.norm(raw) : raw;
+      if (!all.includes(v)) setExtras((p) => ({ ...p, [id]: [...(p[id] || []), v] }));
+      if (!selected.includes(v)) onToggle(v);
+    };
+    return (
+      <div key={id}>
+        <span className="text-[10px] font-bold uppercase text-slate-500">{label}:</span>
+        <div className="mt-1 flex flex-wrap items-center gap-1">
+          {all.map((x) => (
+            <button key={x} type="button" onClick={() => onToggle(x)} className={chipClsFn(selected.includes(x))}>
+              {opts?.fmt ? opts.fmt(x) : x}
+            </button>
+          ))}
+          {addingGroup === id ? (
+            <input
+              autoFocus
+              value={addText}
+              onChange={(e) => setAddText(e.target.value)}
+              onBlur={commit}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { e.preventDefault(); commit(); }
+                if (e.key === 'Escape') { setAddingGroup(null); setAddText(''); }
+              }}
+              placeholder="Type & Enter"
+              className="w-28 rounded-full border border-[#C85A32] bg-white px-2.5 py-1 text-[11px] focus:outline-none"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => { setAddingGroup(id); setAddText(''); }}
+              className="rounded-full border border-dashed border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-500 hover:border-[#C85A32] hover:text-[#C85A32]"
+            >
+              + Add
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const generatedVariants = useMemo<DraftVariant[]>(() => {
     const out: DraftVariant[] = [];
     const push = (v: Omit<DraftVariant, 'id' | 'qty' | 'mrp'>) => {
@@ -125,6 +198,7 @@ export function SmartInventoryBuilder({ mode, onSaved, onClose }: SmartInventory
       if (ov?.removed) return;
       out.push({
         ...v,
+        item_name: ov?.name ?? v.item_name,
         id,
         qty: ov?.qty ?? defaultQty,
         mrp: ov?.mrp ?? defaultMrp,
@@ -134,16 +208,16 @@ export function SmartInventoryBuilder({ mode, onSaved, onClose }: SmartInventory
     const cleanBrand = brand.trim();
 
     if (cat === 'plywood') {
-      for (const t of plyThick) {
+      for (const t0 of plyThick) {
+        const t = /[a-z]/i.test(t0) ? t0 : `${t0}mm`;
         for (const szLabel of plySizes) {
-          const sz = PLYWOOD_SIZES.find((s) => s.label === szLabel);
-          push({
+                    push({
             category: 'plywood',
             brand: cleanBrand,
-            item_name: `${plyCore} ${plyGrade} ${t} ${szLabel}`.trim(),
+            item_name: [plyCore, plyGrade, t, szLabel].filter(Boolean).join(' '),
             base_uom: 'sheet',
             alt_uom: 'sqft',
-            conversion_factor: sz?.sqft || 32,
+            conversion_factor: sqftFromLabel(szLabel),
             hsn_code: '4412',
             gst_rate: 18,
             track_batch_shade: false,
@@ -172,7 +246,7 @@ export function SmartInventoryBuilder({ mode, onSaved, onClose }: SmartInventory
         push({
           category: 'tiles',
           brand: cleanBrand,
-          item_name: `${n} ${tileSize} ${tileFinish}`.trim(),
+          item_name: [n, tileSize, tileFinish].filter(Boolean).join(' '),
           base_uom: 'box',
           alt_uom: 'sqft',
           conversion_factor: conv,
@@ -182,12 +256,13 @@ export function SmartInventoryBuilder({ mode, onSaved, onClose }: SmartInventory
         });
       }
     } else if (cat === 'doors') {
-      for (const t of doorThick) {
+      for (const t0 of doorThick) {
+        const t = /[a-z]/i.test(t0) ? t0 : `${t0}mm`;
         for (const sz of doorSizes) {
           push({
             category: 'doors',
             brand: cleanBrand,
-            item_name: `${doorCore} Door ${t} ${sz}`.trim(),
+            item_name: [doorCore, 'Door', t, sz].filter(Boolean).join(' '),
             base_uom: 'piece',
             hsn_code: '4418',
             gst_rate: 18,
@@ -201,7 +276,7 @@ export function SmartInventoryBuilder({ mode, onSaved, onClose }: SmartInventory
         push({
           category: 'hardware',
           brand: cleanBrand,
-          item_name: `${hwSubtype} ${sz} ${hwFinish}`.trim(),
+          item_name: [hwSubtype, sz, hwFinish].filter(Boolean).join(' '),
           base_uom: cfg.uom,
           hsn_code: cfg.hsn,
           gst_rate: 18,
@@ -214,7 +289,7 @@ export function SmartInventoryBuilder({ mode, onSaved, onClose }: SmartInventory
         push({
           category: 'glue',
           brand: cleanBrand,
-          item_name: `${adhSubtype} ${pk}`.trim(),
+          item_name: [adhSubtype, pk].filter(Boolean).join(' '),
           base_uom: adhUnit || cfg.defaultUnit,
           hsn_code: cfg.hsn,
           gst_rate: cfg.gst,
@@ -452,21 +527,21 @@ export function SmartInventoryBuilder({ mode, onSaved, onClose }: SmartInventory
         {pricingEnabled && <input type="number" min={0} value={defaultMrp} onChange={(e) => setDefaultMrp(e.target.value)} placeholder="Default MRP ₹" className="rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs tabular-nums" />}
       </div>
 
-      {/* Trade-Specific Chips */}
+      {/* Trade-Specific Chips — every group is optional (tap again to clear) and extendable with "+ Add" */}
       <div className="space-y-2 rounded-2xl border border-[#F2D5C8] bg-[#FBF1EC]/60 p-3 text-xs">
         {cat === 'plywood' && (
           <>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500 mr-2">Core:</span><div className="mt-1 flex flex-wrap gap-1">{PLYWOOD_CORES.map((x) => <button key={x} type="button" onClick={() => setPlyCore(x)} className={chipCls(plyCore === x)}>{x}</button>)}</div></div>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500 mr-2">Grade:</span><div className="mt-1 flex flex-wrap gap-1">{PLYWOOD_GRADES.map((x) => <button key={x} type="button" onClick={() => setPlyGrade(x)} className={chipCls(plyGrade === x)}>{x}</button>)}</div></div>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500 mr-2">Thickness (multi):</span><div className="mt-1 flex flex-wrap gap-1">{PLYWOOD_THICKNESS.map((x) => <button key={x} type="button" onClick={() => setPlyThick((p) => toggleChip(p, x))} className={chipCls(plyThick.includes(x))}>{x}</button>)}</div></div>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500 mr-2">Size (multi):</span><div className="mt-1 flex flex-wrap gap-1">{PLYWOOD_SIZES.map((s) => <button key={s.label} type="button" onClick={() => setPlySizes((p) => toggleChip(p, s.label))} className={chipCls(plySizes.includes(s.label))}>{s.label} ({s.sqft} sqft)</button>)}</div></div>
+            {renderGroup('ply_core', 'Core / Type', PLYWOOD_CORES, [plyCore], (v) => setPlyCore(plyCore === v ? '' : v))}
+            {renderGroup('ply_grade', 'Grade', PLYWOOD_GRADES, [plyGrade], (v) => setPlyGrade(plyGrade === v ? '' : v))}
+            {renderGroup('ply_thick', 'Thickness (multi)', PLYWOOD_THICKNESS, plyThick, (v) => setPlyThick((p) => toggleChip(p, v)), { fmt: (x) => (/[a-z]/i.test(x) ? x : `${x}mm`) })}
+            {renderGroup('ply_size', 'Size (multi)', PLYWOOD_SIZES.map((s) => s.label), plySizes, (v) => setPlySizes((p) => toggleChip(p, v)), { fmt: (x) => `${x} (${sqftFromLabel(x)} sqft)`, norm: (x) => x.replace(/\s*[x*]\s*/i, '×') })}
           </>
         )}
 
         {cat === 'laminates' && (
           <>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500">Type:</span><div className="mt-1 flex flex-wrap gap-1">{LAMINATE_TYPES.map((x) => <button key={x} type="button" onClick={() => setLamType(x)} className={chipCls(lamType === x)}>{x}</button>)}</div></div>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500">Finish:</span><div className="mt-1 flex flex-wrap gap-1">{LAMINATE_FINISHES.map((x) => <button key={x} type="button" onClick={() => setLamFinish(x)} className={chipCls(lamFinish === x)}>{x}</button>)}</div></div>
+            {renderGroup('lam_type', 'Type / Thickness', LAMINATE_TYPES, [lamType], (v) => setLamType(lamType === v ? '' : v))}
+            {renderGroup('lam_finish', 'Finish', LAMINATE_FINISHES, [lamFinish], (v) => setLamFinish(lamFinish === v ? '' : v))}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input value={lamSeries} onChange={(e) => setLamSeries(e.target.value)} placeholder="Series / Folder (optional)" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs" />
               <input value={lamNumbers} onChange={(e) => setLamNumbers(e.target.value)} placeholder="Design Nos: 101, 102, 2104…" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs" />
@@ -476,8 +551,12 @@ export function SmartInventoryBuilder({ mode, onSaved, onClose }: SmartInventory
 
         {cat === 'tiles' && (
           <>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500">Size:</span><div className="mt-1 flex flex-wrap gap-1">{TILE_SIZES.map((s) => <button key={s.label} type="button" onClick={() => { setTileSize(s.label); setTileSqftPerBox(String(s.sqftPerBox)); }} className={chipCls(tileSize === s.label)}>{s.label}</button>)}</div></div>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500">Finish:</span><div className="mt-1 flex flex-wrap gap-1">{TILE_FINISHES.map((x) => <button key={x} type="button" onClick={() => setTileFinish(x)} className={chipCls(tileFinish === x)}>{x}</button>)}</div></div>
+            {renderGroup('tile_size', 'Size', TILE_SIZES.map((s) => s.label), [tileSize], (v) => {
+              setTileSize(tileSize === v ? '' : v);
+              const f = TILE_SIZES.find((s) => s.label === v);
+              if (f) setTileSqftPerBox(String(f.sqftPerBox));
+            })}
+            {renderGroup('tile_finish', 'Finish', TILE_FINISHES, [tileFinish], (v) => setTileFinish(tileFinish === v ? '' : v))}
             <div className="grid grid-cols-3 gap-2">
               <input value={tileNames} onChange={(e) => setTileNames(e.target.value)} placeholder="Series names (comma-sep)" className="col-span-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs" />
               <input type="number" min={1} step="any" value={tileSqftPerBox} onChange={(e) => setTileSqftPerBox(e.target.value)} placeholder="SqFt/Box" className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs" />
@@ -487,25 +566,32 @@ export function SmartInventoryBuilder({ mode, onSaved, onClose }: SmartInventory
 
         {cat === 'doors' && (
           <>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500">Core:</span><div className="mt-1 flex flex-wrap gap-1">{DOOR_CORES.map((x) => <button key={x} type="button" onClick={() => setDoorCore(x)} className={chipCls(doorCore === x)}>{x}</button>)}</div></div>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500">Thickness (multi):</span><div className="mt-1 flex flex-wrap gap-1">{DOOR_THICKNESS.map((x) => <button key={x} type="button" onClick={() => setDoorThick((p) => toggleChip(p, x))} className={chipCls(doorThick.includes(x))}>{x}</button>)}</div></div>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500">Sizes in inches (multi):</span><div className="mt-1 flex flex-wrap gap-1">{DOOR_SIZES.map((x) => <button key={x} type="button" onClick={() => setDoorSizes((p) => toggleChip(p, x))} className={chipCls(doorSizes.includes(x))}>{x}</button>)}</div></div>
+            {renderGroup('door_core', 'Core / Type', DOOR_CORES, [doorCore], (v) => setDoorCore(doorCore === v ? '' : v))}
+            {renderGroup('door_thick', 'Thickness (multi)', DOOR_THICKNESS, doorThick, (v) => setDoorThick((p) => toggleChip(p, v)), { fmt: (x) => (/[a-z]/i.test(x) ? x : `${x}mm`) })}
+            {renderGroup('door_size', 'Sizes in inches (multi)', DOOR_SIZES, doorSizes, (v) => setDoorSizes((p) => toggleChip(p, v)), { norm: (x) => x.replace(/\s*[x*]\s*/i, '×') })}
           </>
         )}
 
         {cat === 'hardware' && (
           <>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500">Type:</span><div className="mt-1 flex flex-wrap gap-1">{Object.keys(HARDWARE_SUBTYPES).map((x) => <button key={x} type="button" onClick={() => { setHwSubtype(x); setHwSizes(HARDWARE_SUBTYPES[x].sizes.slice(0, 3)); }} className={chipCls(hwSubtype === x)}>{x}</button>)}</div></div>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500">Sizes / Spec (multi):</span><div className="mt-1 flex flex-wrap gap-1">{(HARDWARE_SUBTYPES[hwSubtype]?.sizes || []).map((x) => <button key={x} type="button" onClick={() => setHwSizes((p) => toggleChip(p, x))} className={chipCls(hwSizes.includes(x))}>{x}</button>)}</div></div>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500">Finish:</span><div className="mt-1 flex flex-wrap gap-1">{HARDWARE_FINISHES.map((x) => <button key={x} type="button" onClick={() => setHwFinish(x)} className={chipCls(hwFinish === x)}>{x}</button>)}</div></div>
+            {renderGroup('hw_type', 'Type', Object.keys(HARDWARE_SUBTYPES), [hwSubtype], (v) => {
+              setHwSubtype(v);
+              setHwSizes((HARDWARE_SUBTYPES[v]?.sizes || []).slice(0, 3));
+            })}
+            {renderGroup(`hw_size_${hwSubtype}`, 'Sizes / Spec (multi)', HARDWARE_SUBTYPES[hwSubtype]?.sizes || [], hwSizes, (v) => setHwSizes((p) => toggleChip(p, v)))}
+            {renderGroup('hw_finish', 'Finish', HARDWARE_FINISHES, [hwFinish], (v) => setHwFinish(hwFinish === v ? '' : v))}
           </>
         )}
 
         {cat === 'glue' && (
           <>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500">Product:</span><div className="mt-1 flex flex-wrap gap-1">{ADHESIVE_SUBTYPES.map((a) => <button key={a.label} type="button" onClick={() => { setAdhSubtype(a.label); setAdhUnit(a.defaultUnit); }} className={chipCls(adhSubtype === a.label)}>{a.label}</button>)}</div></div>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500">Pack Sizes (multi):</span><div className="mt-1 flex flex-wrap gap-1">{ADHESIVE_PACK_SIZES.map((x) => <button key={x} type="button" onClick={() => setAdhPacks((p) => toggleChip(p, x))} className={chipCls(adhPacks.includes(x))}>{x}</button>)}</div></div>
-            <div><span className="text-[10px] font-bold uppercase text-slate-500">Unit:</span><div className="mt-1 flex flex-wrap gap-1">{ADHESIVE_UNITS.map((x) => <button key={x} type="button" onClick={() => setAdhUnit(x)} className={chipCls(adhUnit === x)}>{x}</button>)}</div></div>
+            {renderGroup('adh_type', 'Product', ADHESIVE_SUBTYPES.map((a) => a.label), [adhSubtype], (v) => {
+              setAdhSubtype(v);
+              const f = ADHESIVE_SUBTYPES.find((a) => a.label === v);
+              if (f) setAdhUnit(f.defaultUnit);
+            })}
+            {renderGroup('adh_pack', 'Pack Sizes (multi)', ADHESIVE_PACK_SIZES, adhPacks, (v) => setAdhPacks((p) => toggleChip(p, v)))}
+            {renderGroup('adh_unit', 'Unit', ADHESIVE_UNITS, [adhUnit], (v) => setAdhUnit(v))}
           </>
         )}
 
@@ -537,7 +623,12 @@ export function SmartInventoryBuilder({ mode, onSaved, onClose }: SmartInventory
           ) : (
             generatedVariants.map((v) => (
               <div key={v.id} className="flex items-center gap-2 px-3 py-2 text-xs">
-                <span className="flex-1 min-w-0 truncate font-medium text-slate-800">{v.brand ? `${v.brand} ` : ''}{v.item_name}</span>
+                <input
+                  value={v.item_name}
+                  onChange={(e) => setDraftOverrides((p) => ({ ...p, [v.id]: { ...p[v.id], name: e.target.value } }))}
+                  title={v.brand ? `Brand: ${v.brand}` : 'Tap to edit name'}
+                  className="min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-1.5 py-1 text-xs font-medium text-slate-800 hover:border-slate-200 focus:border-[#C85A32] focus:bg-white focus:outline-none"
+                />
                 <input
                   type="number"
                   min={0}

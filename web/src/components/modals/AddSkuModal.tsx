@@ -446,6 +446,21 @@ export function AddSkuModal({
             />
           </div>
 
+          {!isService && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsService(true);
+                setBaseUom('sqft');
+                if (!hsnCode.trim()) setHsnCode('9988');
+                setOpeningQty('');
+              }}
+              className="-mt-1 text-[11px] font-semibold text-slate-400 underline-offset-2 hover:text-[#C85A32] hover:underline"
+            >
+              Labour / service charge instead of stock item?
+            </button>
+          )}
+          {isService && (
           <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-[#E7E4DC] bg-[#FAF9F6] px-3.5 py-2.5 text-xs font-semibold text-slate-800">
             <div>
               <span>Service / CNC Job-Work (No Stock Deducted)</span>
@@ -468,6 +483,7 @@ export function AddSkuModal({
               className="h-4 w-4 accent-[#C85A32]"
             />
           </label>
+          )}
 
           {((!isEditing && !isService) || pricingEnabled) && (
             <div className={`grid gap-2.5 ${!isEditing && !isService && pricingEnabled ? 'grid-cols-2' : 'grid-cols-1'}`}>
