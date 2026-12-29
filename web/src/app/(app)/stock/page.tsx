@@ -1,6 +1,7 @@
 'use client';
 
 import { GodownsAndDeadStockPanel } from '@/components/stock/GodownsAndDeadStockPanel';
+import { StockValuationCard } from '@/components/stock/StockValuationCard';
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -91,6 +92,8 @@ function StockPageContent() {
   const [stockInQty, setStockInQty] = useState('10');
   const [stockInShade, setStockInShade] = useState('DEFAULT');
   const [stockAdjustNote, setStockAdjustNote] = useState('');
+  const [godowns, setGodowns] = useState<Array<{ id: string; name: string; is_default?: boolean }>>([]);
+  const [stockAdjustGodownId, setStockAdjustGodownId] = useState('');
   const [confirmDeleteItem, setConfirmDeleteItem] = useState<ClientItem | null>(null);
   const [ledgerItem, setLedgerItem] = useState<ClientItem | null>(null);
   const [ledgerLoading, setLedgerLoading] = useState(false);
@@ -162,6 +165,14 @@ function StockPageContent() {
     writeFastCache(`items:${staff.client_id}`, nextItems);
     writeFastCache('master_catalog', nextCatalog);
     void refreshShellCounts();
+    apiFetch<{ ok: boolean; godowns: Array<{ id: string; name: string; is_default?: boolean }> }>('/ops/godowns')
+      .then((res) => {
+        const list = res.godowns || [];
+        setGodowns(list);
+        const def = list.find((g) => g.is_default) || list[0];
+        if (def) setStockAdjustGodownId((prev) => prev || def.id);
+      })
+      .catch(() => {});
   }, [staff.client_id, refreshShellCounts]);
 
   useEffect(() => {
@@ -252,6 +263,7 @@ function StockPageContent() {
           batch_shade_code: stockInItem.track_batch_shade
             ? stockInShade.trim() || 'DEFAULT'
             : 'DEFAULT',
+          godown_id: stockAdjustGodownId || undefined,
           mode: stockAdjustMode,
           qty: Number(stockInQty),
           note: stockAdjustNote.trim() || undefined,
@@ -405,6 +417,7 @@ function StockPageContent() {
   return (
     <div className="space-y-3.5">
       <GodownsAndDeadStockPanel />
+      {staff.role !== 'godown' && <StockValuationCard />}
       {/* Top Action Row + Search Bar (pins stock list high on mobile) */}
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1">
@@ -753,6 +766,25 @@ function StockPageContent() {
                 </button>
               ))}
             </div>
+
+            {godowns.length > 0 && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-500">
+                  Godown
+                </label>
+                <select
+                  value={stockAdjustGodownId}
+                  onChange={(e) => setStockAdjustGodownId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2.5 text-sm font-medium text-slate-900"
+                >
+                  {godowns.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}{g.is_default ? ' (Default)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-500">

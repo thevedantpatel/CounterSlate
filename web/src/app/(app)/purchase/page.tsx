@@ -56,6 +56,8 @@ export default function PurchaseHubPage() {
   const [debitNotes, setDebitNotes] = useState<DebitNoteRow[]>([]);
   const [catalogItems, setCatalogItems] = useState<ClientItem[]>([]);
   const [suppliersList, setSuppliersList] = useState<Array<{ id: string; name: string; gstin?: string | null; party_type?: string | null }>>([]);
+  const [godowns, setGodowns] = useState<Array<{ id: string; name: string; is_default?: boolean }>>([]);
+  const [receiveGodownId, setReceiveGodownId] = useState('');
   const [loading, setLoading] = useState(true);
 
   // Unified Purchase Bill form
@@ -101,6 +103,14 @@ export default function PurchaseHubPage() {
       apiFetch<{ ok: boolean; debitNotes: DebitNoteRow[] }>('/ops/debit-notes')
         .then((r) => setDebitNotes(r.debitNotes || []))
         .catch(() => {}),
+      apiFetch<{ ok: boolean; godowns: Array<{ id: string; name: string; is_default?: boolean }> }>('/ops/godowns')
+        .then((r) => {
+          const list = r.godowns || [];
+          setGodowns(list);
+          const def = list.find((g) => g.is_default) || list[0];
+          if (def) setReceiveGodownId((prev) => prev || def.id);
+        })
+        .catch(() => {}),
       supabase
         ? supabase
             .from('client_items')
@@ -145,6 +155,7 @@ export default function PurchaseHubPage() {
               unit_rate: Number(l.unit_rate || 0),
               gst_rate: Number(l.gst_rate ?? sku?.gst_rate ?? 18),
               batch_shade_code: l.shade || 'STD',
+              godown_id: receiveGodownId || undefined,
             };
           })
       : [];
@@ -159,6 +170,7 @@ export default function PurchaseHubPage() {
       const res = await apiFetch<{ stockAddedCount?: number }>('/ops/purchases', {
         method: 'POST',
         body: JSON.stringify({
+          godown_id: receiveGodownId || undefined,
           supplier_party_id: supPartyId || undefined,
           supplier_name: supName.trim(),
           supplier_gstin: supGstin.trim() || null,
@@ -343,28 +355,44 @@ export default function PurchaseHubPage() {
                 </div>
               </div>
 
-              {suppliersList.length > 0 && (
+              {(suppliersList.length > 0 || godowns.length > 0) && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={supPartyId}
-                    onChange={(e) => {
-                      const id = e.target.value;
-                      setSupPartyId(id);
-                      const found = suppliersList.find((s) => s.id === id);
-                      if (found) {
-                        setSupName(found.name);
-                        setSupGstin(found.gstin || '');
-                      }
-                    }}
-                    className="w-full sm:w-auto rounded-xl border border-[#E7E4DC] bg-white px-3 py-2 text-xs font-medium text-[#111827]"
-                  >
-                    <option value="">Pick saved Supplier (Sundry Creditor) or type below…</option>
-                    {suppliersList.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} {s.gstin ? `(${s.gstin})` : ''}
-                      </option>
-                    ))}
-                  </select>
+                  {suppliersList.length > 0 && (
+                    <select
+                      value={supPartyId}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        setSupPartyId(id);
+                        const found = suppliersList.find((s) => s.id === id);
+                        if (found) {
+                          setSupName(found.name);
+                          setSupGstin(found.gstin || '');
+                        }
+                      }}
+                      className="w-full sm:w-auto rounded-xl border border-[#E7E4DC] bg-white px-3 py-2 text-xs font-medium text-[#111827]"
+                    >
+                      <option value="">Pick saved Supplier (Sundry Creditor) or type below…</option>
+                      {suppliersList.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} {s.gstin ? `(${s.gstin})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {godowns.length > 0 && (
+                    <select
+                      value={receiveGodownId}
+                      onChange={(e) => setReceiveGodownId(e.target.value)}
+                      className="w-full sm:w-auto rounded-xl border border-[#E7E4DC] bg-white px-3 py-2 text-xs font-semibold text-[#111827]"
+                      title="Godown receiving this purchase stock"
+                    >
+                      {godowns.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          Godown: {g.name}{g.is_default ? ' (Default)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               )}
 

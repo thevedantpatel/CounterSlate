@@ -202,7 +202,7 @@ export function AddSkuModal({
     }
 
     setSaving(true);
-    const payload = {
+    const payload: Record<string, unknown> = {
       category: finalCategory,
       brand: brand.trim() || null,
       item_name: itemName.trim(),
@@ -211,18 +211,35 @@ export function AddSkuModal({
       track_batch_shade: trackShade,
       alt_uom: altUom.trim() || null,
       conversion_factor: convFactor ? Number(convFactor) : null,
+      secondary_uom: altUom.trim() || null,
+      uom_conversion_factor: convFactor ? Number(convFactor) : 1,
       min_selling_price: msp !== '' ? Number(msp) : null,
       hsn_code: hsnCode.trim() || null,
       gst_rate: Number(gstRate) || 18,
       ai_aliases: slangTags,
     };
 
+    const stripMilestone1Cols = (obj: Record<string, unknown>) => {
+      const copy = { ...obj };
+      delete copy.secondary_uom;
+      delete copy.uom_conversion_factor;
+      return copy;
+    };
+
     if (editingItem) {
-      const { error } = await supabase
+      let { error } = await supabase
         .from('client_items')
         .update(payload)
         .eq('id', editingItem.id)
         .eq('client_id', staff.client_id);
+
+      if (error && /secondary_uom|uom_conversion_factor/i.test(error.message)) {
+        ({ error } = await supabase
+          .from('client_items')
+          .update(stripMilestone1Cols(payload))
+          .eq('id', editingItem.id)
+          .eq('client_id', staff.client_id));
+      }
 
       setSaving(false);
       if (error) {
@@ -235,7 +252,7 @@ export function AddSkuModal({
       return;
     }
 
-    const { data: created, error } = await supabase
+    let insRes = await supabase
       .from('client_items')
       .insert({
         client_id: staff.client_id,
@@ -243,6 +260,19 @@ export function AddSkuModal({
       })
       .select('id')
       .single();
+
+    if (insRes.error && /secondary_uom|uom_conversion_factor/i.test(insRes.error.message)) {
+      insRes = await supabase
+        .from('client_items')
+        .insert({
+          client_id: staff.client_id,
+          ...stripMilestone1Cols(payload),
+        })
+        .select('id')
+        .single();
+    }
+
+    const { data: created, error } = insRes;
 
     if (error || !created) {
       setSaving(false);

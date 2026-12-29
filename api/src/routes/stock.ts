@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { AuthedRequest, requireStaffAuth } from '../middleware/auth';
 import { getSupabaseAdmin } from '../lib/supabase';
 import { parsePurchaseBillImage, parsePurchaseBillPDF } from '../services/aiParser';
+import { getDefaultGodownId } from '../lib/godowns';
+import { isMissingSchemaError } from '../lib/dbErrors';
 
 export const stockRouter = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -12,12 +14,13 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 
 const stockInSchema = z.object({
   item_id: z.string().uuid(),
   batch_shade_code: z.string().min(1).default('DEFAULT'),
+  godown_id: z.string().uuid().nullable().optional(),
   rack_location: z.string().optional(),
   qty: z.number().positive(),
   note: z.string().optional(),
 });
 
-// POST /stock/in — Adds stock to item_batches and writes immutable stock_ledger entry
+// POST /stock/in — Adds stock to item_batches (scoped by godown) and writes immutable stock_ledger entry
 stockRouter.post('/in', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
   const parsed = stockInSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -27,16 +30,37 @@ stockRouter.post('/in', requireStaffAuth, async (req: AuthedRequest, res: Respon
 
   const supabase = getSupabaseAdmin()!;
   const { clientId, staffUserId } = req.staff!;
-  const { item_id, batch_shade_code, rack_location, qty, note } = parsed.data;
+  const { item_id, batch_shade_code, godown_id, rack_location, qty, note } = parsed.data;
+  const targetGodownId = godown_id || (await getDefaultGodownId(supabase, clientId));
 
-  // Upsert or fetch existing batch
-  const { data: existing } = await supabase
-    .from('item_batches')
-    .select('id, qty_available')
-    .eq('client_id', clientId)
-    .eq('item_id', item_id)
-    .eq('batch_shade_code', batch_shade_code)
-    .maybeSingle();
+  // Fetch existing batch matching item + shade (+ godown if available)
+  let existing: { id: string; qty_available: number } | null = null;
+  let godownSupported = true;
+  if (targetGodownId) {
+    const q = await supabase
+      .from('item_batches')
+      .select('id, qty_available')
+      .eq('client_id', clientId)
+      .eq('item_id', item_id)
+      .eq('batch_shade_code', batch_shade_code)
+      .eq('godown_id', targetGodownId)
+      .maybeSingle();
+    if (isMissingSchemaError(q.error)) {
+      godownSupported = false;
+    } else {
+      existing = (q.data as { id: string; qty_available: number } | null) || null;
+    }
+  }
+  if (!existing && (!targetGodownId || !godownSupported)) {
+    const q = await supabase
+      .from('item_batches')
+      .select('id, qty_available')
+      .eq('client_id', clientId)
+      .eq('item_id', item_id)
+      .eq('batch_shade_code', batch_shade_code)
+      .maybeSingle();
+    existing = (q.data as { id: string; qty_available: number } | null) || null;
+  }
 
   let batchId: string;
   let newBalance: number;
@@ -59,23 +83,26 @@ stockRouter.post('/in', requireStaffAuth, async (req: AuthedRequest, res: Respon
     batchId = existing.id;
   } else {
     newBalance = qty;
-    const { data: inserted, error: insErr } = await supabase
-      .from('item_batches')
-      .insert({
-        client_id: clientId,
-        item_id,
-        batch_shade_code,
-        rack_location: rack_location || null,
-        qty_available: qty,
-      })
-      .select('id')
-      .single();
+    const insertPayload: Record<string, unknown> = {
+      client_id: clientId,
+      item_id,
+      batch_shade_code,
+      rack_location: rack_location || null,
+      qty_available: qty,
+    };
+    if (godownSupported && targetGodownId) insertPayload.godown_id = targetGodownId;
 
-    if (insErr || !inserted) {
-      res.status(500).json({ error: insErr?.message || 'Failed to create batch' });
+    let ins = await supabase.from('item_batches').insert(insertPayload).select('id').single();
+    if (ins.error && isMissingSchemaError(ins.error) && 'godown_id' in insertPayload) {
+      delete insertPayload.godown_id;
+      ins = await supabase.from('item_batches').insert(insertPayload).select('id').single();
+    }
+
+    if (ins.error || !ins.data) {
+      res.status(500).json({ error: ins.error?.message || 'Failed to create batch' });
       return;
     }
-    batchId = inserted.id;
+    batchId = ins.data.id;
   }
 
   await supabase.from('stock_ledger').insert({
@@ -90,12 +117,13 @@ stockRouter.post('/in', requireStaffAuth, async (req: AuthedRequest, res: Respon
     created_by: staffUserId,
   });
 
-  res.json({ ok: true, batch_id: batchId, balance_after: newBalance });
+  res.json({ ok: true, batch_id: batchId, godown_id: godownSupported ? targetGodownId : null, balance_after: newBalance });
 });
 
 const stockAdjustSchema = z.object({
   item_id: z.string().uuid(),
   batch_shade_code: z.string().min(1).default('DEFAULT'),
+  godown_id: z.string().uuid().nullable().optional(),
   mode: z.enum(['add', 'remove', 'damaged']).default('add'),
   qty: z.number().positive(),
   note: z.string().optional(),
@@ -111,15 +139,36 @@ stockRouter.post('/adjust', requireStaffAuth, async (req: AuthedRequest, res: Re
 
   const supabase = getSupabaseAdmin()!;
   const { clientId, staffUserId } = req.staff!;
-  const { item_id, batch_shade_code, mode, qty, note } = parsed.data;
+  const { item_id, batch_shade_code, godown_id, mode, qty, note } = parsed.data;
+  const targetGodownId = godown_id || (await getDefaultGodownId(supabase, clientId));
 
-  const { data: existing } = await supabase
-    .from('item_batches')
-    .select('id, qty_available, qty_damaged')
-    .eq('client_id', clientId)
-    .eq('item_id', item_id)
-    .eq('batch_shade_code', batch_shade_code)
-    .maybeSingle();
+  let existing: { id: string; qty_available: number; qty_damaged: number } | null = null;
+  let godownSupported = true;
+  if (targetGodownId) {
+    const q = await supabase
+      .from('item_batches')
+      .select('id, qty_available, qty_damaged')
+      .eq('client_id', clientId)
+      .eq('item_id', item_id)
+      .eq('batch_shade_code', batch_shade_code)
+      .eq('godown_id', targetGodownId)
+      .maybeSingle();
+    if (isMissingSchemaError(q.error)) {
+      godownSupported = false;
+    } else {
+      existing = (q.data as { id: string; qty_available: number; qty_damaged: number } | null) || null;
+    }
+  }
+  if (!existing && (!targetGodownId || !godownSupported)) {
+    const q = await supabase
+      .from('item_batches')
+      .select('id, qty_available, qty_damaged')
+      .eq('client_id', clientId)
+      .eq('item_id', item_id)
+      .eq('batch_shade_code', batch_shade_code)
+      .maybeSingle();
+    existing = (q.data as { id: string; qty_available: number; qty_damaged: number } | null) || null;
+  }
 
   let batchId: string;
   let newAvail: number;
@@ -141,25 +190,27 @@ stockRouter.post('/adjust', requireStaffAuth, async (req: AuthedRequest, res: Re
     } else {
       newAvail = qty;
       newDamaged = 0;
-      const { data: inserted, error } = await supabase
-        .from('item_batches')
-        .insert({
-          client_id: clientId,
-          item_id,
-          batch_shade_code,
-          qty_available: qty,
-        })
-        .select('id')
-        .single();
-      if (error || !inserted) {
-        res.status(500).json({ error: error?.message || 'Failed to create batch' });
+      const insertPayload: Record<string, unknown> = {
+        client_id: clientId,
+        item_id,
+        batch_shade_code,
+        qty_available: qty,
+      };
+      if (godownSupported && targetGodownId) insertPayload.godown_id = targetGodownId;
+      let ins = await supabase.from('item_batches').insert(insertPayload).select('id').single();
+      if (ins.error && isMissingSchemaError(ins.error) && 'godown_id' in insertPayload) {
+        delete insertPayload.godown_id;
+        ins = await supabase.from('item_batches').insert(insertPayload).select('id').single();
+      }
+      if (ins.error || !ins.data) {
+        res.status(500).json({ error: ins.error?.message || 'Failed to create batch' });
         return;
       }
-      batchId = inserted.id;
+      batchId = ins.data.id;
     }
   } else {
     if (!existing) {
-      res.status(400).json({ error: 'No available stock batch found to deduct from' });
+      res.status(400).json({ error: 'No available stock batch found to deduct from in selected godown' });
       return;
     }
     const currAvail = Number(existing.qty_available);
@@ -201,7 +252,7 @@ stockRouter.post('/adjust', requireStaffAuth, async (req: AuthedRequest, res: Re
     created_by: staffUserId,
   });
 
-  res.json({ ok: true, batch_id: batchId, balance_after: newAvail, qty_damaged: newDamaged });
+  res.json({ ok: true, batch_id: batchId, godown_id: godownSupported ? targetGodownId : null, balance_after: newAvail, qty_damaged: newDamaged });
 });
 
 // POST /stock/parse-bill — Parses uploaded Purchase Bill PDF or Photo strictly in memory (never saved to DB/Storage)

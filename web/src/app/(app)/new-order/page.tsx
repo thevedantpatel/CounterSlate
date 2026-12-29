@@ -80,6 +80,11 @@ export default function NewOrderPage() {
   const [instantMode, setInstantMode] = useState<'cash' | 'upi'>('cash');
   const [cashAccountId, setCashAccountId] = useState('');
   const [upiAccountId, setUpiAccountId] = useState('');
+  const [godowns, setGodowns] = useState<Array<{ id: string; name: string; is_default?: boolean }>>([]);
+  const [dispatchGodownId, setDispatchGodownId] = useState('');
+  const [lineGodownMap, setLineGodownMap] = useState<Record<string, string>>({});
+  const [useSecondaryMap, setUseSecondaryMap] = useState<Record<string, boolean>>({});
+  const [creditWarning, setCreditWarning] = useState<{ message: string; approveNow: boolean } | null>(null);
 
   const loadMasterData = useCallback(async () => {
     const supabase = getSupabaseBrowser();
@@ -116,6 +121,14 @@ export default function NewOrderPage() {
         const upi = list.find((a) => a.account_type === 'upi') || list.find((a) => a.account_type === 'bank');
         if (cash) setCashAccountId(cash.id);
         if (upi) setUpiAccountId(upi.id);
+      })
+      .catch(() => {});
+    apiFetch<{ ok: boolean; godowns?: Array<{ id: string; name: string; is_default?: boolean }> }>('/ops/godowns')
+      .then((res) => {
+        const list = res.godowns || [];
+        setGodowns(list);
+        const def = list.find((g) => g.is_default) || list[0];
+        if (def) setDispatchGodownId((prev) => prev || def.id);
       })
       .catch(() => {});
   }, [loadMasterData]);
@@ -275,7 +288,7 @@ export default function NewOrderPage() {
     });
   };
 
-  const handleSubmitOrder = async (approveNow: boolean, bypassDup = false) => {
+  const handleSubmitOrder = async (approveNow: boolean, bypassDup = false, allowCreditOverride = false) => {
     if (!selectedParty || cartSummary.lineCount === 0) return;
 
     const linePayload = Object.entries(cart)
@@ -284,19 +297,19 @@ export default function NewOrderPage() {
         const sku = items.find((i) => i.id === itemId)!;
         const batches = sku.item_batches || [];
         const pickedId = selectedBatchMap[sku.id];
-        const batch =
-          (pickedId ? batches.find((b) => b.id === pickedId) : null) ||
-          batches.find((b) => Number(b.qty_available) > 0) ||
-          batches[0] ||
-          null;
+        const batch = pickedId ? batches.find((b) => b.id === pickedId) || null : null;
         const ovRate = lineRateOverrides[sku.id];
         const ovDisc = lineDiscOverrides[sku.id];
+        const lineGodown = lineGodownMap[sku.id] || dispatchGodownId || null;
+        const useSec = Boolean(useSecondaryMap[sku.id] && sku.alt_uom);
         return {
           item_id: sku.id,
           batch_id: batch?.id || null,
+          godown_id: lineGodown,
           shade_code: batch?.batch_shade_code || null,
           qty,
           uom: sku.base_uom,
+          use_secondary_uom: useSec,
           manual_unit_rate: ovRate && ovRate.trim() !== '' ? Number(ovRate) : null,
           manual_discount_pct: ovDisc && ovDisc.trim() !== '' ? Number(ovDisc) : null,
         };
@@ -327,6 +340,8 @@ export default function NewOrderPage() {
           method: 'POST',
           body: JSON.stringify({
             party_id: selectedParty.id,
+            godown_id: dispatchGodownId || null,
+            allow_credit_override: allowCreditOverride,
             doc_type: backendDocType,
             idempotency_key: idempotencyKey,
             tax_inclusive: taxInclusive,
@@ -393,13 +408,21 @@ export default function NewOrderPage() {
       }
 
       setCart({});
+      setLineGodownMap({});
+      setUseSecondaryMap({});
       setDupWarning(false);
       setDupPendingApprove(null);
+      setCreditWarning(null);
       setIdempotencyKey(crypto.randomUUID());
       void loadMasterData();
       void refreshShellCounts();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Order failed', 'error');
+      const msg = err instanceof Error ? err.message : 'Order failed';
+      if (/credit limit exceeded/i.test(msg)) {
+        setCreditWarning({ message: msg, approveNow });
+      } else {
+        showToast(msg, 'error');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -470,12 +493,60 @@ export default function NewOrderPage() {
         )}
       </section>
 
+      {/* Credit Limit Guardrail Banner */}
+      {creditWarning && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-2.5">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+            <div>
+              <p className="font-bold">Credit Limit Exceeded</p>
+              <p className="mt-0.5">{creditWarning.message}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {staff.role === 'owner' && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleSubmitOrder(creditWarning.approveNow, true, true)}
+                className="rounded-xl bg-[#111827] px-3 py-1.5 font-bold text-white"
+              >
+                Approve &amp; Override Limit (Owner)
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setCreditWarning(null)}
+              className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 font-semibold text-amber-900"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Step 2 — Material Picker */}
       <section className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:p-5">
         <div className="mb-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#C85A32]">Step 2</p>
-            <h2 className="text-sm font-bold text-slate-900">Material Picker</h2>
+          <div className="flex flex-wrap items-center gap-3">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#C85A32]">Step 2</p>
+              <h2 className="text-sm font-bold text-slate-900">Material Picker</h2>
+            </div>
+            {godowns.length > 0 && (
+              <select
+                value={dispatchGodownId}
+                onChange={(e) => setDispatchGodownId(e.target.value)}
+                className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-800 focus:border-[#C85A32] focus:outline-none"
+                title="Default Dispatch Godown for this order"
+              >
+                {godowns.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    From: {g.name}{g.is_default ? ' (Default)' : ''}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
           <div className="relative flex-1 sm:max-w-sm">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -602,6 +673,41 @@ export default function NewOrderPage() {
                             >
                               {avail} {it.base_uom}
                             </span>
+                            {it.alt_uom && qtyInCart > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setUseSecondaryMap((prev) => ({
+                                    ...prev,
+                                    [it.id]: !prev[it.id],
+                                  }))
+                                }
+                                className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                                  useSecondaryMap[it.id]
+                                    ? 'border-[#C85A32] bg-[#FBF1EC] text-[#C85A32]'
+                                    : 'border-slate-200 bg-white text-slate-600'
+                                }`}
+                                title={`Toggle between ${it.base_uom} and ${it.alt_uom}`}
+                              >
+                                Unit: {useSecondaryMap[it.id] ? it.alt_uom : it.base_uom}
+                              </button>
+                            )}
+                            {godowns.length > 1 && qtyInCart > 0 && (
+                              <select
+                                value={lineGodownMap[it.id] || dispatchGodownId}
+                                onChange={(e) =>
+                                  setLineGodownMap((prev) => ({ ...prev, [it.id]: e.target.value }))
+                                }
+                                className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700"
+                                title="Override dispatch godown for this item"
+                              >
+                                {godowns.map((g) => (
+                                  <option key={g.id} value={g.id}>
+                                    {g.name}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                           </div>
                         </div>
                       </div>

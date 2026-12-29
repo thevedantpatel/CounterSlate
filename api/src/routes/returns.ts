@@ -4,17 +4,20 @@ import { z } from 'zod';
 import { AuthedRequest, requireStaffAuth } from '../middleware/auth';
 import { getSupabaseAdmin } from '../lib/supabase';
 import { checkGstPeriodLock } from '../lib/gstLock';
+import { getDefaultGodownId, resolveBestBatchForOrder } from '../lib/godowns';
 
 export const returnsRouter = Router();
 
 const returnSchema = z.object({
   parent_document_id: z.string().uuid(),
   return_note: z.string().min(2),
+  godown_id: z.string().uuid().nullable().optional(),
   items: z
     .array(
       z.object({
         item_id: z.string().uuid(),
-        batch_id: z.string().uuid(),
+        batch_id: z.string().uuid().nullable().optional(),
+        godown_id: z.string().uuid().nullable().optional(),
         qty: z.number().positive(),
         uom: z.string().default('unit'),
         unit_rate: z.number().nonnegative().default(0),
@@ -36,7 +39,8 @@ returnsRouter.post('/', requireStaffAuth, async (req: AuthedRequest, res: Respon
 
   const supabase = getSupabaseAdmin()!;
   const { clientId, staffUserId } = req.staff!;
-  const { parent_document_id, return_note, items } = parsed.data;
+  const { parent_document_id, return_note, godown_id, items } = parsed.data;
+  const fallbackGodownId = godown_id || (await getDefaultGodownId(supabase, clientId));
 
   const { data: parentDoc } = await supabase
     .from('documents')
@@ -56,7 +60,28 @@ returnsRouter.post('/', requireStaffAuth, async (req: AuthedRequest, res: Respon
   let sgst = 0;
   let igst = 0;
 
-  const lineRows = items.map((it) => {
+  const resolvedItems: Array<typeof items[number] & { resolved_batch_id: string }> = [];
+  for (const it of items) {
+    let targetBatchId = it.batch_id || null;
+    const itemGodown = it.godown_id || godown_id || null;
+    if (!targetBatchId || itemGodown) {
+      const picked = await resolveBestBatchForOrder(
+        supabase,
+        clientId,
+        it.item_id,
+        itemGodown || fallbackGodownId,
+        0
+      );
+      if (picked.batchId) targetBatchId = picked.batchId;
+    }
+    if (!targetBatchId) {
+      res.status(400).json({ error: `No stock batch found for return item ${it.item_id}` });
+      return;
+    }
+    resolvedItems.push({ ...it, resolved_batch_id: targetBatchId });
+  }
+
+  const lineRows = resolvedItems.map((it) => {
     const taxable = Math.round(it.qty * it.unit_rate * 100) / 100;
     const tax = Math.round(((taxable * it.gst_rate) / 100) * 100) / 100;
     const lineIgst = isInterstate ? tax : 0;
@@ -70,7 +95,7 @@ returnsRouter.post('/', requireStaffAuth, async (req: AuthedRequest, res: Respon
     return {
       client_id: clientId,
       item_id: it.item_id,
-      batch_id: it.batch_id,
+      batch_id: it.resolved_batch_id,
       qty: it.qty,
       uom: it.uom,
       mrp: it.unit_rate,
@@ -141,9 +166,9 @@ returnsRouter.post('/', requireStaffAuth, async (req: AuthedRequest, res: Respon
     p_return_doc_id: returnDoc.id,
     p_staff_user_id: staffUserId,
     p_return_note: return_note,
-    p_items: items.map((i) => ({
+    p_items: resolvedItems.map((i) => ({
       item_id: i.item_id,
-      batch_id: i.batch_id,
+      batch_id: i.resolved_batch_id,
       qty: i.qty,
       condition: i.condition,
       note: i.note || return_note,

@@ -10,9 +10,11 @@ import {
   FileText,
   Plus,
   FileSpreadsheet,
+  Pencil,
+  X,
 } from 'lucide-react';
 import { getSupabaseBrowser } from '@/lib/supabase';
-import { apiFetch, apiDownloadFile } from '@/lib/api';
+import { apiFetch, apiDownloadFile, getApiBaseUrl } from '@/lib/api';
 import { readFastCache, writeFastCache } from '@/lib/fastCache';
 import { formatINR } from '@/lib/format';
 import { resolveGstStateCode } from '@/lib/pricing';
@@ -44,6 +46,14 @@ export default function OrderHistoryPage() {
   const [returnDocId, setReturnDocId] = useState<string | null>(null);
   const [selectedDcIds, setSelectedDcIds] = useState<string[]>([]);
   const [clubModalOpen, setClubModalOpen] = useState(false);
+  const [amendDoc, setAmendDoc] = useState<HistoryDoc | null>(null);
+  const [amendReason, setAmendReason] = useState('');
+  const [amendFreight, setAmendFreight] = useState('');
+  const [amendHamali, setAmendHamali] = useState('');
+  const [amendRoundOff, setAmendRoundOff] = useState('');
+  const [amendLr, setAmendLr] = useState('');
+  const [amendTransporter, setAmendTransporter] = useState('');
+  const [amendSaving, setAmendSaving] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -194,6 +204,78 @@ export default function OrderHistoryPage() {
       showToast('Could not download PDF', 'error');
     } finally {
       setBusyDocId(null);
+    }
+  };
+
+  const handleFormatPrint = async (doc: HistoryDoc, format: 'a5' | 'thermal') => {
+    setBusyDocId(doc.id);
+    try {
+      const supabase = getSupabaseBrowser();
+      const sess = supabase ? await supabase.auth.getSession() : null;
+      const token = sess?.data.session?.access_token;
+      const resp = await fetch(`${getApiBaseUrl()}/orders/${doc.id}/print-html?format=${format}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!resp.ok) throw new Error('Could not generate print view');
+      const html = await resp.text();
+      const blob = new Blob([html], { type: 'text/html' });
+      const blobUrl = URL.createObjectURL(blob);
+      const win = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      if (!win) {
+        showToast('Please allow pop-ups to open print view', 'warning');
+      }
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Print failed', 'error');
+    } finally {
+      setBusyDocId(null);
+    }
+  };
+
+  const openAmendModal = (doc: HistoryDoc) => {
+    setAmendDoc(doc);
+    setAmendReason('');
+    setAmendFreight('');
+    setAmendHamali('');
+    setAmendRoundOff('');
+    setAmendLr((doc as { lr_number?: string | null }).lr_number || '');
+    setAmendTransporter((doc as { transporter_name?: string | null }).transporter_name || '');
+  };
+
+  const handleAmendSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!amendDoc || amendReason.trim().length < 2) {
+      showToast('Enter a reason for amending this document', 'warning');
+      return;
+    }
+    setAmendSaving(true);
+    try {
+      const hasCharges =
+        amendFreight.trim() !== '' || amendHamali.trim() !== '' || amendRoundOff.trim() !== '';
+      await apiFetch(`/orders/${amendDoc.id}/amend`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          reason: amendReason.trim(),
+          lr_number: amendLr.trim() || null,
+          transporter_name: amendTransporter.trim() || null,
+          ...(hasCharges
+            ? {
+                extra_charges: {
+                  freight: Number(amendFreight || 0),
+                  hamali: Number(amendHamali || 0),
+                  round_off: Number(amendRoundOff || 0),
+                },
+              }
+            : {}),
+        }),
+      });
+      showToast(`Amended ${amendDoc.doc_number || 'document'} (logged in Audit Trail)`, 'success');
+      setAmendDoc(null);
+      await loadHistory();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not amend document', 'error');
+    } finally {
+      setAmendSaving(false);
     }
   };
 
@@ -466,6 +548,38 @@ export default function OrderHistoryPage() {
                         <Download className="h-3.5 w-3.5" />
                       </button>
 
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleFormatPrint(doc, 'a5')}
+                        className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 transition hover:border-[#C85A32] hover:text-[#C85A32] disabled:opacity-40"
+                        title="Print A5 Half-Page"
+                      >
+                        A5
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleFormatPrint(doc, 'thermal')}
+                        className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 transition hover:border-[#C85A32] hover:text-[#C85A32] disabled:opacity-40"
+                        title="Print 80mm Thermal Slip"
+                      >
+                        80mm
+                      </button>
+
+                      {doc.doc_type !== 'return' && staff.role === 'owner' && (
+                          <button
+                            type="button"
+                            onClick={() => openAmendModal(doc)}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100"
+                            title="Amend bill (logged in Audit Trail)"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            <span>Amend</span>
+                          </button>
+                        )}
+
                       {(() => {
                         if (doc.doc_type === 'return') return null;
                         const isIgst = Number(doc.total_igst || 0) > 0;
@@ -600,6 +714,127 @@ export default function OrderHistoryPage() {
         initialDocId={returnDocId || ''}
         onProcessed={loadHistory}
       />
+
+      {amendDoc && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setAmendDoc(null)}
+        >
+          <form
+            onSubmit={handleAmendSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-3 rounded-2xl border border-[#E7E4DC] bg-white p-5 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-[#111827]">
+                  Amend {amendDoc.doc_number || 'Document'}
+                </h3>
+                <p className="text-[11px] text-[#5C6470]">
+                  Updates charges / logistics &amp; writes an immutable MCA Audit Log
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAmendDoc(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Reason for Amendment *
+              </label>
+              <input
+                required
+                minLength={2}
+                placeholder="e.g. Updated freight / corrected LR number"
+                value={amendReason}
+                onChange={(e) => setAmendReason(e.target.value)}
+                className="w-full rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600">LR Number</label>
+                <input
+                  value={amendLr}
+                  onChange={(e) => setAmendLr(e.target.value)}
+                  placeholder="Optional"
+                  className="w-full rounded-xl border border-[#E7E4DC] bg-white px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600">Transporter</label>
+                <input
+                  value={amendTransporter}
+                  onChange={(e) => setAmendTransporter(e.target.value)}
+                  placeholder="Optional"
+                  className="w-full rounded-xl border border-[#E7E4DC] bg-white px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600">Freight ₹</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={amendFreight}
+                  onChange={(e) => setAmendFreight(e.target.value)}
+                  placeholder="Keep"
+                  className="w-full rounded-xl border border-[#E7E4DC] bg-white px-2.5 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600">Hamali ₹</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={amendHamali}
+                  onChange={(e) => setAmendHamali(e.target.value)}
+                  placeholder="Keep"
+                  className="w-full rounded-xl border border-[#E7E4DC] bg-white px-2.5 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600">Round-off ₹</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={amendRoundOff}
+                  onChange={(e) => setAmendRoundOff(e.target.value)}
+                  placeholder="0"
+                  className="w-full rounded-xl border border-[#E7E4DC] bg-white px-2.5 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAmendDoc(null)}
+                className="rounded-xl border border-[#E7E4DC] px-3 py-2 text-xs font-semibold text-slate-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={amendSaving}
+                className="rounded-xl bg-[#111827] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {amendSaving ? 'Saving…' : 'Save Amendment'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

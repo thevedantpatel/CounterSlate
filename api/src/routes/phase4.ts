@@ -8,6 +8,8 @@ import { buildNicEInvoiceJsonV11, resolveGstStateCode } from '../services/einvoi
 import { Gstr2bInvoice, reconcileGstr2b } from '../services/gstr2bMatcher';
 import { classifyAskIntent } from '../services/askBusiness';
 import { parseBulkItemsFile, parseBulkPartiesFile } from '../services/bulkImporter';
+import { getDefaultGodownId } from '../lib/godowns';
+import { computeWeightedAvgCost } from '../services/inventoryMath';
 
 export const phase4Router = Router();
 
@@ -833,10 +835,14 @@ phase4Router.post('/purchases', requireStaffAuth, async (req: AuthedRequest, res
         qty?: number;
         uom?: string;
         unit_rate?: number;
+        unit_cost?: number;
         gst_rate?: number;
         batch_shade_code?: string;
+        godown_id?: string | null;
       }>)
     : [];
+
+  const targetGodownId = (req.body?.godown_id ? String(req.body.godown_id) : null) || (await getDefaultGodownId(supabase, clientId));
 
   const supplierGstin = req.body?.supplier_gstin ? String(req.body.supplier_gstin).trim().toUpperCase() : null;
   const { gstin: clientGstin, state: clientState, tpl } = await readTplSettings(supabase, clientId);
@@ -856,7 +862,7 @@ phase4Router.post('/purchases', requireStaffAuth, async (req: AuthedRequest, res
     igst = 0;
     for (const ln of rawItems) {
       const q = Math.max(0, Number(ln.qty || 0));
-      const r = Math.max(0, Number(ln.unit_rate || 0));
+      const r = Math.max(0, Number(ln.unit_rate ?? ln.unit_cost ?? 0));
       const g = Math.max(0, Number(ln.gst_rate ?? 18));
       const lineTaxable = q * r;
       const lineTax = (lineTaxable * g) / 100;
@@ -871,24 +877,33 @@ phase4Router.post('/purchases', requireStaffAuth, async (req: AuthedRequest, res
 
   const total = Number(req.body?.total_amount || taxable + cgst + sgst + igst);
 
-  const { data, error } = await supabase
-    .from('purchase_bills')
-    .insert({
-      client_id: clientId,
-      supplier_party_id: req.body?.supplier_party_id || null,
-      supplier_name: supplierName,
-      supplier_gstin: supplierGstin,
-      supplier_inv_no: invNo,
-      bill_date: req.body?.bill_date || istToday(),
-      taxable_amount: Math.round(taxable * 100) / 100,
-      cgst_amount: Math.round(cgst * 100) / 100,
-      sgst_amount: Math.round(sgst * 100) / 100,
-      igst_amount: Math.round(igst * 100) / 100,
-      total_amount: Math.round(total * 100) / 100,
-      created_by: staffUserId,
-    })
-    .select('*')
-    .single();
+  const insertBillPayload: Record<string, unknown> = {
+    client_id: clientId,
+    supplier_party_id: req.body?.supplier_party_id || null,
+    supplier_name: supplierName,
+    supplier_gstin: supplierGstin,
+    supplier_inv_no: invNo,
+    bill_date: req.body?.bill_date || istToday(),
+    taxable_amount: Math.round(taxable * 100) / 100,
+    cgst_amount: Math.round(cgst * 100) / 100,
+    sgst_amount: Math.round(sgst * 100) / 100,
+    igst_amount: Math.round(igst * 100) / 100,
+    total_amount: Math.round(total * 100) / 100,
+    created_by: staffUserId,
+  };
+  if (targetGodownId) insertBillPayload.godown_id = targetGodownId;
+
+  let insBill = await supabase.from('purchase_bills').insert(insertBillPayload).select('*').single();
+  if (insBill.error && isMissingSchemaError(insBill.error) && 'godown_id' in insertBillPayload) {
+    // Graceful pre-migration-010 fallback
+    const msg = String(insBill.error.message || '');
+    if (msg.includes('godown_id')) {
+      delete insertBillPayload.godown_id;
+      insBill = await supabase.from('purchase_bills').insert(insertBillPayload).select('*').single();
+    }
+  }
+
+  const { data, error } = insBill;
   if (isMissingSchemaError(error)) {
     res.status(409).json({ error: 'Run ALL_PHASE2A_TO_4_MASTER.sql in Supabase first.', migrationPending: true });
     return;
@@ -898,32 +913,69 @@ phase4Router.post('/purchases', requireStaffAuth, async (req: AuthedRequest, res
     return;
   }
 
-  // Unified Purchase: Insert line items & automatically add stock to item_batches + stock_ledger
+  // Unified Purchase: Insert line items, add stock to chosen godown, and update weighted avg cost
   const validLines = rawItems.filter((l) => Number(l.qty || 0) > 0 && (l.client_item_id || l.item_name));
   if (validLines.length > 0) {
     await supabase.from('purchase_bill_items').insert(
-      validLines.map((l) => ({
-        client_id: clientId,
-        purchase_bill_id: data.id,
-        client_item_id: l.client_item_id || null,
-        item_name: String(l.item_name || 'Item'),
-        qty: Number(l.qty || 0),
-        unit_rate: Number(l.unit_rate || 0),
-        gst_rate: Number(l.gst_rate ?? 18),
-      }))
+      validLines.map((l) => {
+        const qty = Number(l.qty || 0);
+        const unitCost = Number(l.unit_rate ?? l.unit_cost ?? 0);
+        const gstRate = Number(l.gst_rate ?? 18);
+        return {
+          client_id: clientId,
+          purchase_bill_id: data.id,
+          client_item_id: l.client_item_id || null,
+          item_name: String(l.item_name || 'Item'),
+          qty,
+          unit_cost: unitCost,
+          gst_rate: gstRate,
+          line_total: Math.round(qty * unitCost * (1 + gstRate / 100) * 100) / 100,
+        };
+      })
     );
 
     for (const l of validLines) {
       if (!l.client_item_id) continue;
       const qtyIn = Number(l.qty || 0);
+      const unitCostIn = Number(l.unit_rate ?? l.unit_cost ?? 0);
       const shade = String(l.batch_shade_code || 'STD').trim() || 'STD';
-      const { data: existingBatch } = await supabase
+      const lineGodownId = l.godown_id || targetGodownId;
+
+      // Capture total existing qty across all batches BEFORE adding for weighted avg cost calculation
+      const { data: allBatches } = await supabase
         .from('item_batches')
         .select('id, qty_available')
         .eq('client_id', clientId)
-        .eq('item_id', l.client_item_id)
-        .eq('batch_shade_code', shade)
-        .maybeSingle();
+        .eq('item_id', l.client_item_id);
+      const totalExistingQty = (allBatches || []).reduce((sum, b) => sum + Number(b.qty_available || 0), 0);
+
+      let existingBatch: { id: string; qty_available: number } | null = null;
+      let godownSupported = true;
+      if (lineGodownId) {
+        const bq = await supabase
+          .from('item_batches')
+          .select('id, qty_available')
+          .eq('client_id', clientId)
+          .eq('item_id', l.client_item_id)
+          .eq('batch_shade_code', shade)
+          .eq('godown_id', lineGodownId)
+          .maybeSingle();
+        if (isMissingSchemaError(bq.error)) {
+          godownSupported = false;
+        } else {
+          existingBatch = (bq.data as { id: string; qty_available: number } | null) || null;
+        }
+      }
+      if (!existingBatch && (!lineGodownId || !godownSupported)) {
+        const bq = await supabase
+          .from('item_batches')
+          .select('id, qty_available')
+          .eq('client_id', clientId)
+          .eq('item_id', l.client_item_id)
+          .eq('batch_shade_code', shade)
+          .maybeSingle();
+        existingBatch = (bq.data as { id: string; qty_available: number } | null) || null;
+      }
 
       let batchId: string | null = null;
       let nextBal = qtyIn;
@@ -935,17 +987,19 @@ phase4Router.post('/purchases', requireStaffAuth, async (req: AuthedRequest, res
           .eq('id', existingBatch.id);
         batchId = existingBatch.id;
       } else {
-        const { data: insBatch } = await supabase
-          .from('item_batches')
-          .insert({
-            client_id: clientId,
-            item_id: l.client_item_id,
-            batch_shade_code: shade,
-            qty_available: qtyIn,
-          })
-          .select('id')
-          .single();
-        batchId = insBatch?.id || null;
+        const batchInsPayload: Record<string, unknown> = {
+          client_id: clientId,
+          item_id: l.client_item_id,
+          batch_shade_code: shade,
+          qty_available: qtyIn,
+        };
+        if (godownSupported && lineGodownId) batchInsPayload.godown_id = lineGodownId;
+        let insB = await supabase.from('item_batches').insert(batchInsPayload).select('id').single();
+        if (insB.error && isMissingSchemaError(insB.error) && 'godown_id' in batchInsPayload) {
+          delete batchInsPayload.godown_id;
+          insB = await supabase.from('item_batches').insert(batchInsPayload).select('id').single();
+        }
+        batchId = insB.data?.id || null;
       }
 
       if (batchId) {
@@ -960,6 +1014,25 @@ phase4Router.post('/purchases', requireStaffAuth, async (req: AuthedRequest, res
           note: `Purchase ${invNo} (${supplierName})`,
           created_by: staffUserId,
         });
+      }
+
+      // Update weighted average purchase cost & last purchase rate (gracefully skip if migration 010 pending)
+      if (unitCostIn > 0) {
+        const { data: skuRow, error: skuErr } = await supabase
+          .from('client_items')
+          .select('avg_cost_rate')
+          .eq('id', l.client_item_id)
+          .eq('client_id', clientId)
+          .maybeSingle();
+        if (!skuErr && !isMissingSchemaError(skuErr)) {
+          const prevAvg = Number((skuRow as { avg_cost_rate?: number } | null)?.avg_cost_rate || 0);
+          const nextAvg = computeWeightedAvgCost(totalExistingQty, prevAvg, qtyIn, unitCostIn);
+          await supabase
+            .from('client_items')
+            .update({ avg_cost_rate: nextAvg, last_purchase_rate: Math.round(unitCostIn * 100) / 100 })
+            .eq('id', l.client_item_id)
+            .eq('client_id', clientId);
+        }
       }
     }
   }
@@ -2039,4 +2112,190 @@ phase4Router.post('/import', requireStaffAuth, ramUpload.single('file'), async (
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Could not parse file' });
   }
+});
+
+// ── STOCK VALUATION, MOVEMENT & 30-DAY PROFIT MARGIN REPORT ───────────────────
+phase4Router.get('/reports/stock-valuation', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role === 'godown') {
+    res.status(403).json({ error: 'Restricted' });
+    return;
+  }
+  const supabase = getSupabaseAdmin()!;
+  const { clientId } = req.staff!;
+  const sinceIso = new Date(Date.now() - 30 * 86400000).toISOString();
+
+  const [itemsRes, batchesRes, ledgerRes, salesDocsRes] = await Promise.all([
+    supabase
+      .from('client_items')
+      .select('id, item_name, brand, category, base_uom, mrp, avg_cost_rate, last_purchase_rate, secondary_uom, uom_conversion_factor')
+      .eq('client_id', clientId)
+      .eq('is_active', true)
+      .order('item_name'),
+    supabase
+      .from('item_batches')
+      .select('item_id, godown_id, qty_available, godowns(name)')
+      .eq('client_id', clientId),
+    supabase
+      .from('stock_ledger')
+      .select('item_id, qty_change')
+      .eq('client_id', clientId)
+      .gte('created_at', sinceIso),
+    supabase
+      .from('documents')
+      .select('id, doc_type, document_items(item_id, qty, taxable_value, line_total)')
+      .eq('client_id', clientId)
+      .eq('status', 'approved')
+      .in('doc_type', ['invoice', 'challan', 'return'])
+      .gte('created_at', sinceIso),
+  ]);
+
+  let items = (itemsRes.data || []) as Array<{
+    id: string;
+    item_name: string;
+    brand?: string | null;
+    category?: string | null;
+    base_uom: string;
+    mrp: number | null;
+    avg_cost_rate?: number | null;
+    last_purchase_rate?: number | null;
+    secondary_uom?: string | null;
+    uom_conversion_factor?: number | null;
+  }>;
+  if (isMissingSchemaError(itemsRes.error)) {
+    const fb = await supabase
+      .from('client_items')
+      .select('id, item_name, brand, category, base_uom, mrp')
+      .eq('client_id', clientId)
+      .eq('is_active', true)
+      .order('item_name');
+    items = (fb.data || []) as typeof items;
+  }
+
+  let batches = (batchesRes.data || []) as Array<{
+    item_id: string;
+    godown_id?: string | null;
+    qty_available: number;
+    godowns?: { name?: string } | Array<{ name?: string }> | null;
+  }>;
+  if (isMissingSchemaError(batchesRes.error)) {
+    const fb = await supabase
+      .from('item_batches')
+      .select('item_id, qty_available')
+      .eq('client_id', clientId);
+    batches = (fb.data || []) as typeof batches;
+  }
+
+  const qtyByItem = new Map<string, number>();
+  const godownMapByItem = new Map<string, Map<string, number>>();
+  for (const b of batches) {
+    const q = Number(b.qty_available || 0);
+    qtyByItem.set(b.item_id, (qtyByItem.get(b.item_id) || 0) + q);
+    const gObj = Array.isArray(b.godowns) ? b.godowns[0] : b.godowns;
+    const gName = gObj?.name || 'Main Godown';
+    const gm = godownMapByItem.get(b.item_id) || new Map<string, number>();
+    gm.set(gName, Math.round(((gm.get(gName) || 0) + q) * 1000) / 1000);
+    godownMapByItem.set(b.item_id, gm);
+  }
+
+  const inward30d = new Map<string, number>();
+  const outward30d = new Map<string, number>();
+  for (const lg of ledgerRes.data || []) {
+    const delta = Number(lg.qty_change || 0);
+    if (delta > 0) inward30d.set(lg.item_id, (inward30d.get(lg.item_id) || 0) + delta);
+    else if (delta < 0) outward30d.set(lg.item_id, (outward30d.get(lg.item_id) || 0) + Math.abs(delta));
+  }
+
+  const salesQtyByItem = new Map<string, number>();
+  const salesRevByItem = new Map<string, number>();
+  for (const doc of salesDocsRes.data || []) {
+    const sign = doc.doc_type === 'return' ? -1 : 1;
+    const dItems = Array.isArray(doc.document_items)
+      ? (doc.document_items as Array<{ item_id: string; qty: number; taxable_value: number; line_total: number }>)
+      : [];
+    for (const di of dItems) {
+      salesQtyByItem.set(di.item_id, (salesQtyByItem.get(di.item_id) || 0) + sign * Number(di.qty || 0));
+      salesRevByItem.set(di.item_id, (salesRevByItem.get(di.item_id) || 0) + sign * Number(di.taxable_value || di.line_total || 0));
+    }
+  }
+
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  let totalClosingStockValue = 0;
+  let totalSales30d = 0;
+  let totalMargin30d = 0;
+
+  const rows = items.map((sku) => {
+    const totalQty = Math.round((qtyByItem.get(sku.id) || 0) * 1000) / 1000;
+    const avgCost = Number(sku.avg_cost_rate || 0);
+    const lastCost = Number(sku.last_purchase_rate || 0);
+    const effectiveCost = avgCost > 0 ? avgCost : lastCost;
+    const closingStockValue = r2(Math.max(0, totalQty) * effectiveCost);
+    const sQty = Math.round((salesQtyByItem.get(sku.id) || 0) * 1000) / 1000;
+    const sRev = r2(Math.max(0, salesRevByItem.get(sku.id) || 0));
+    const estCogs = r2(Math.max(0, sQty) * effectiveCost);
+    const estMargin = effectiveCost > 0 ? r2(sRev - estCogs) : 0;
+
+    totalClosingStockValue += closingStockValue;
+    totalSales30d += sRev;
+    totalMargin30d += estMargin;
+
+    const gm = godownMapByItem.get(sku.id);
+    const godown_breakdown = gm
+      ? Array.from(gm.entries()).map(([godown_name, qty]) => ({ godown_name, qty }))
+      : [];
+
+    return {
+      item_id: sku.id,
+      item_name: sku.item_name,
+      brand: sku.brand || null,
+      base_uom: sku.base_uom,
+      secondary_uom: sku.secondary_uom || null,
+      uom_conversion_factor: Number(sku.uom_conversion_factor || 1),
+      total_qty: totalQty,
+      godown_breakdown,
+      inward_30d: Math.round((inward30d.get(sku.id) || 0) * 1000) / 1000,
+      outward_30d: Math.round((outward30d.get(sku.id) || 0) * 1000) / 1000,
+      avg_cost_rate: r2(avgCost),
+      last_purchase_rate: r2(lastCost),
+      mrp: r2(Number(sku.mrp || 0)),
+      closing_stock_value: closingStockValue,
+      sales_30d_qty: sQty,
+      sales_30d_revenue: sRev,
+      est_30d_cogs: estCogs,
+      est_30d_margin: estMargin,
+    };
+  });
+
+  res.json({
+    ok: true,
+    migrationPending: isMissingSchemaError(itemsRes.error),
+    totalClosingStockValue: r2(totalClosingStockValue),
+    totalSales30d: r2(totalSales30d),
+    totalMargin30d: r2(totalMargin30d),
+    rows,
+  });
+});
+
+// ── IMMUTABLE AUDIT LOGS (MCA EDIT TRAIL) ─────────────────────────────────────
+phase4Router.get('/audit-logs', requireStaffAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.staff!.role === 'godown') {
+    res.status(403).json({ error: 'Restricted' });
+    return;
+  }
+  const supabase = getSupabaseAdmin()!;
+  const { data, error } = await supabase
+    .from('audit_logs')
+    .select('id, entity_type, entity_id, action, actor_name, reason, before_json, after_json, created_at')
+    .eq('client_id', req.staff!.clientId)
+    .order('created_at', { ascending: false })
+    .limit(100);
+
+  if (isMissingSchemaError(error)) {
+    res.json({ ok: true, migrationPending: true, logs: [] });
+    return;
+  }
+  if (error) {
+    res.status(500).json({ error: error.message });
+    return;
+  }
+  res.json({ ok: true, logs: data || [] });
 });
