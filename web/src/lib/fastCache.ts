@@ -3,6 +3,8 @@
  * WhatsApp Inbox, New Order, Order History, and Stock while fresh data
  * revalidates silently in the background.
  */
+import { saveOfflineSnapshot } from '@/lib/offlineStore';
+
 const memoryStore = new Map<string, { value: unknown; updatedAt: number }>();
 
 export function readFastCache<T>(key: string, maxAgeMs = 10 * 60 * 1000): T | null {
@@ -14,4 +16,7 @@ export function readFastCache<T>(key: string, maxAgeMs = 10 * 60 * 1000): T | nu
 
 export function writeFastCache<T>(key: string, value: T): void {
   memoryStore.set(key, { value, updatedAt: Date.now() });
+  if (typeof window !== 'undefined') {
+    void saveOfflineSnapshot(key, value);
+  }
 }

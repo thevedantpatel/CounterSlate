@@ -9,6 +9,12 @@ import { Search, FileUp, Camera, Plus, X, Lock, Trash2, Pencil, History } from '
 import { getSupabaseBrowser } from '@/lib/supabase';
 import { apiFetch } from '@/lib/api';
 import { readFastCache, writeFastCache } from '@/lib/fastCache';
+import {
+  enqueueOfflineAction,
+  isNetworkError,
+  readOfflineSnapshot,
+  saveOfflineSnapshot,
+} from '@/lib/offlineStore';
 import { formatINR } from '@/lib/format';
 import { useStaff } from '@/components/AuthGate';
 import { useToast } from '@/components/ui/ToastContext';
@@ -147,6 +153,19 @@ function StockPageContent() {
 
   const loadData = useCallback(async () => {
     const supabase = getSupabaseBrowser();
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const [offItems, offGodowns] = await Promise.all([
+        readOfflineSnapshot<ClientItem[]>(`items:${staff.client_id}`),
+        readOfflineSnapshot<Array<{ id: string; name: string; is_default?: boolean }>>(`godowns:${staff.client_id}`),
+      ]);
+      if (offItems) setItems(offItems);
+      if (offGodowns) {
+        setGodowns(offGodowns);
+        const def = offGodowns.find((g) => g.is_default) || offGodowns[0];
+        if (def) setStockAdjustGodownId((prev) => prev || def.id);
+      }
+      return;
+    }
     if (!supabase) return;
     const [{ data: ci }, { data: mc }] = await Promise.all([
       supabase
@@ -169,6 +188,7 @@ function StockPageContent() {
       .then((res) => {
         const list = res.godowns || [];
         setGodowns(list);
+        void saveOfflineSnapshot(`godowns:${staff.client_id}`, list);
         const def = list.find((g) => g.is_default) || list[0];
         if (def) setStockAdjustGodownId((prev) => prev || def.id);
       })
@@ -255,19 +275,28 @@ function StockPageContent() {
   const handleStockInSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!stockInItem) return;
+    const payload: Record<string, unknown> = {
+      item_id: stockInItem.id,
+      batch_shade_code: stockInItem.track_batch_shade
+        ? stockInShade.trim() || 'DEFAULT'
+        : 'DEFAULT',
+      godown_id: stockAdjustGodownId || undefined,
+      mode: stockAdjustMode,
+      qty: Number(stockInQty),
+      note: stockAdjustNote.trim() || undefined,
+    };
+    const label = `Stock ${stockAdjustMode} · ${stockInItem.item_name} (${stockInQty})`;
     try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await enqueueOfflineAction({ kind: 'stock_adjust', label, payload });
+        setStockInItem(null);
+        setStockAdjustNote('');
+        showToast('Stock adjustment saved offline — will auto-sync', 'warning');
+        return;
+      }
       await apiFetch('/stock/adjust', {
         method: 'POST',
-        body: JSON.stringify({
-          item_id: stockInItem.id,
-          batch_shade_code: stockInItem.track_batch_shade
-            ? stockInShade.trim() || 'DEFAULT'
-            : 'DEFAULT',
-          godown_id: stockAdjustGodownId || undefined,
-          mode: stockAdjustMode,
-          qty: Number(stockInQty),
-          note: stockAdjustNote.trim() || undefined,
-        }),
+        body: JSON.stringify(payload),
       });
       setStockInItem(null);
       setStockAdjustNote('');
@@ -281,7 +310,14 @@ function StockPageContent() {
       );
       await loadData();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Stock adjustment failed', 'error');
+      if (isNetworkError(err)) {
+        await enqueueOfflineAction({ kind: 'stock_adjust', label, payload });
+        setStockInItem(null);
+        setStockAdjustNote('');
+        showToast('Stock adjustment saved offline — will auto-sync', 'warning');
+      } else {
+        showToast(err instanceof Error ? err.message : 'Stock adjustment failed', 'error');
+      }
     }
   };
 

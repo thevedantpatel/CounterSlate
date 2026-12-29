@@ -19,6 +19,7 @@ import {
   ReceiptText,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { enqueueOfflineAction, isNetworkError } from '@/lib/offlineStore';
 import { getSupabaseBrowser } from '@/lib/supabase';
 import { useStaff } from '@/components/AuthGate';
 import { useToast } from '@/components/ui/ToastContext';
@@ -354,22 +355,36 @@ export default function MoneyPage() {
       }
     }
 
+    const receiptPayload: Record<string, unknown> = {
+      voucher_type: 'receipt',
+      book_type: inBook,
+      party_id: inPartyId || null,
+      bank_account_id: inAccountId,
+      payment_mode: inMode,
+      reference_no: inRef.trim() || null,
+      amount: amt,
+      narration: inNote.trim() || null,
+      pending_handover: inPendingHandover,
+      allocations,
+    };
+    const partyLabel = parties.find((p) => p.id === inPartyId)?.name || 'Party';
+
     setSubmitting(true);
     try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await enqueueOfflineAction({
+          kind: 'receipt',
+          label: `Receipt · ${partyLabel} (${formatINR(amt)})`,
+          payload: receiptPayload,
+        });
+        setModal(null);
+        showToast('Receipt saved offline — will auto-sync when internet returns', 'warning');
+        return;
+      }
+
       await apiFetch('/accounts/vouchers', {
         method: 'POST',
-        body: JSON.stringify({
-          voucher_type: 'receipt',
-          book_type: inBook,
-          party_id: inPartyId || null,
-          bank_account_id: inAccountId,
-          payment_mode: inMode,
-          reference_no: inRef.trim() || null,
-          amount: amt,
-          narration: inNote.trim() || null,
-          pending_handover: inPendingHandover,
-          allocations,
-        }),
+        body: JSON.stringify(receiptPayload),
       });
       setModal(null);
       showToast(
@@ -380,7 +395,17 @@ export default function MoneyPage() {
       );
       await loadSummary(book);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not save receipt', 'error');
+      if (isNetworkError(err)) {
+        await enqueueOfflineAction({
+          kind: 'receipt',
+          label: `Receipt · ${partyLabel} (${formatINR(amt)})`,
+          payload: receiptPayload,
+        });
+        setModal(null);
+        showToast('Receipt saved offline — will auto-sync when internet returns', 'warning');
+      } else {
+        showToast(err instanceof Error ? err.message : 'Could not save receipt', 'error');
+      }
     } finally {
       setSubmitting(false);
     }

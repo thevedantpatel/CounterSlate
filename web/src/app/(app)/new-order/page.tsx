@@ -16,6 +16,13 @@ import { getSupabaseBrowser } from '@/lib/supabase';
 import { apiFetch } from '@/lib/api';
 import { readFastCache, writeFastCache } from '@/lib/fastCache';
 import {
+  enqueueOfflineAction,
+  isNetworkError,
+  readOfflineSnapshot,
+  saveOfflineSnapshot,
+} from '@/lib/offlineStore';
+import { openOfflinePrintSlip, OfflineSlipOptions } from '@/lib/offlineSlip';
+import {
   getPartyCommissionRulesMap,
   previewLinePricing,
   resolveGstStateCode,
@@ -85,9 +92,26 @@ export default function NewOrderPage() {
   const [lineGodownMap, setLineGodownMap] = useState<Record<string, string>>({});
   const [useSecondaryMap, setUseSecondaryMap] = useState<Record<string, boolean>>({});
   const [creditWarning, setCreditWarning] = useState<{ message: string; approveNow: boolean } | null>(null);
+  const [lastOfflineSlip, setLastOfflineSlip] = useState<Omit<OfflineSlipOptions, 'format'> | null>(null);
 
   const loadMasterData = useCallback(async () => {
     const supabase = getSupabaseBrowser();
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const [offParties, offItems, offGodowns] = await Promise.all([
+        readOfflineSnapshot<Party[]>(`parties:${staff.client_id}`),
+        readOfflineSnapshot<ClientItem[]>(`items:${staff.client_id}`),
+        readOfflineSnapshot<Array<{ id: string; name: string; is_default?: boolean }>>(`godowns:${staff.client_id}`),
+      ]);
+      if (offParties) setParties(offParties);
+      if (offItems) setItems(offItems);
+      if (offGodowns) {
+        setGodowns(offGodowns);
+        const def = offGodowns.find((g) => g.is_default) || offGodowns[0];
+        if (def) setDispatchGodownId((prev) => prev || def.id);
+      }
+      setLoaded(true);
+      return;
+    }
     if (!supabase) return;
     const [{ data: p }, { data: ci }] = await Promise.all([
       supabase
@@ -127,11 +151,12 @@ export default function NewOrderPage() {
       .then((res) => {
         const list = res.godowns || [];
         setGodowns(list);
+        void saveOfflineSnapshot(`godowns:${staff.client_id}`, list);
         const def = list.find((g) => g.is_default) || list[0];
         if (def) setDispatchGodownId((prev) => prev || def.id);
       })
       .catch(() => {});
-  }, [loadMasterData]);
+  }, [loadMasterData, staff.client_id]);
 
   useEffect(() => {
     const loadRules = async () => {
@@ -315,8 +340,85 @@ export default function NewOrderPage() {
         };
       });
 
+    const backendDocType = effectiveMode === 'challan' ? 'challan' : 'invoice';
+    const chosenAccountId = instantMode === 'cash' ? cashAccountId : upiAccountId || cashAccountId;
+    const orderBody: Record<string, unknown> = {
+      party_id: selectedParty.id,
+      godown_id: dispatchGodownId || null,
+      allow_credit_override: allowCreditOverride,
+      doc_type: backendDocType,
+      idempotency_key: idempotencyKey,
+      tax_inclusive: taxInclusive,
+      extra_charges: {
+        freight: cartSummary.freightNum,
+        hamali: cartSummary.hamaliNum,
+        cutting: cartSummary.cuttingNum,
+        round_off: cartSummary.roundOff,
+      },
+      items: linePayload,
+      commissions:
+        cartSummary.commPct > 0
+          ? [
+              {
+                beneficiary_party_id: selectedParty.id,
+                beneficiary_role: 'buyer',
+                calc_mode: 'pct_taxable',
+                rate_value: cartSummary.commPct,
+              },
+            ]
+          : [],
+    };
+
+    const queueOrderOffline = async () => {
+      const localRef = `OFF-${Date.now().toString().slice(-5)}`;
+      await enqueueOfflineAction({
+        kind: 'order',
+        label: `${backendDocType === 'challan' ? 'DC' : 'Bill'} · ${selectedParty.name} (${cartSummary.lineCount} items)`,
+        payload: orderBody,
+        meta: {
+          approveNow,
+          instantCash:
+            instantPaid && chosenAccountId
+              ? { bank_account_id: chosenAccountId, payment_mode: instantMode }
+              : null,
+        },
+      });
+      setLastOfflineSlip({
+        businessName: client.business_name || 'CounterSlate Business',
+        partyName: selectedParty.name,
+        docType: backendDocType,
+        localRef,
+        items: linePayload.map((l) => {
+          const sku = items.find((i) => i.id === l.item_id);
+          const rate = l.manual_unit_rate != null ? Number(l.manual_unit_rate) : Number(sku?.mrp || 0);
+          return {
+            name: sku?.item_name || 'Item',
+            qty: l.qty,
+            uom: l.use_secondary_uom && sku?.alt_uom ? sku.alt_uom : l.uom,
+            rate: pricingEnabled ? rate : undefined,
+            total: pricingEnabled ? Math.round(rate * l.qty * 100) / 100 : undefined,
+          };
+        }),
+        totalAmount: pricingEnabled ? cartSummary.grandTotal : 0,
+      });
+      setCart({});
+      setLineGodownMap({});
+      setUseSecondaryMap({});
+      setDupWarning(false);
+      setDupPendingApprove(null);
+      setCreditWarning(null);
+      setInstantPaid(false);
+      setIdempotencyKey(crypto.randomUUID());
+      showToast('Saved offline — will auto-sync when internet returns', 'warning');
+    };
+
     setSubmitting(true);
     try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await queueOrderOffline();
+        return;
+      }
+
       if (approveNow && !bypassDup) {
         const dupRes = await apiFetch<{ hasDuplicateWarning: boolean }>('/orders/check-duplicate', {
           method: 'POST',
@@ -333,42 +435,15 @@ export default function NewOrderPage() {
         }
       }
 
-      const backendDocType = effectiveMode === 'challan' ? 'challan' : 'invoice';
       const created = await apiFetch<{ ok: boolean; document: { id: string; total_amount: number } }>(
         '/orders',
         {
           method: 'POST',
-          body: JSON.stringify({
-            party_id: selectedParty.id,
-            godown_id: dispatchGodownId || null,
-            allow_credit_override: allowCreditOverride,
-            doc_type: backendDocType,
-            idempotency_key: idempotencyKey,
-            tax_inclusive: taxInclusive,
-            extra_charges: {
-              freight: cartSummary.freightNum,
-              hamali: cartSummary.hamaliNum,
-              cutting: cartSummary.cuttingNum,
-              round_off: cartSummary.roundOff,
-            },
-            items: linePayload,
-            commissions:
-              cartSummary.commPct > 0
-                ? [
-                    {
-                      beneficiary_party_id: selectedParty.id,
-                      beneficiary_role: 'buyer',
-                      calc_mode: 'pct_taxable',
-                      rate_value: cartSummary.commPct,
-                    },
-                  ]
-                : [],
-          }),
+          body: JSON.stringify(orderBody),
         }
       );
 
       if (approveNow) {
-        const chosenAccountId = instantMode === 'cash' ? cashAccountId : upiAccountId || cashAccountId;
         const approved = await apiFetch<{
           ok: boolean;
           result: { doc_number: string };
@@ -417,11 +492,15 @@ export default function NewOrderPage() {
       void loadMasterData();
       void refreshShellCounts();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Order failed';
-      if (/credit limit exceeded/i.test(msg)) {
-        setCreditWarning({ message: msg, approveNow });
+      if (isNetworkError(err)) {
+        await queueOrderOffline();
       } else {
-        showToast(msg, 'error');
+        const msg = err instanceof Error ? err.message : 'Order failed';
+        if (/credit limit exceeded/i.test(msg)) {
+          setCreditWarning({ message: msg, approveNow });
+        } else {
+          showToast(msg, 'error');
+        }
       }
     } finally {
       setSubmitting(false);
@@ -492,6 +571,42 @@ export default function NewOrderPage() {
           </div>
         )}
       </section>
+
+      {/* Offline Slip Print Banner */}
+      {lastOfflineSlip && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="font-bold">Offline Slip Saved ({lastOfflineSlip.localRef}) — {lastOfflineSlip.partyName}</p>
+            <p className="text-[11px] text-amber-900">
+              Official GST bill number will auto-assign when internet returns.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openOfflinePrintSlip({ ...lastOfflineSlip, format: 'a5' })}
+              className="rounded-lg bg-[#111827] px-3 py-1.5 font-bold text-white"
+            >
+              Print A5
+            </button>
+            <button
+              type="button"
+              onClick={() => openOfflinePrintSlip({ ...lastOfflineSlip, format: 'thermal' })}
+              className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-semibold text-amber-950"
+            >
+              Print 80mm
+            </button>
+            <button
+              type="button"
+              onClick={() => setLastOfflineSlip(null)}
+              className="rounded-lg p-1 text-amber-700 hover:bg-amber-100"
+              aria-label="Dismiss"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Credit Limit Guardrail Banner */}
       {creditWarning && (
