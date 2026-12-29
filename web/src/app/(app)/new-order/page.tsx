@@ -615,7 +615,7 @@ export default function NewOrderPage() {
             onClick={() => setOrderFlow('custom')}
             className="rounded-lg bg-[#111827] px-3.5 py-2 text-white shadow-sm"
           >
-            Quick Custom Bill (No Stock)
+            Custom Bill / DC
           </button>
         </div>
 
@@ -647,7 +647,7 @@ export default function NewOrderPage() {
             onClick={() => setOrderFlow('custom')}
             className="rounded-lg px-3.5 py-2 text-[#5C6470] hover:bg-white hover:text-[#111827]"
           >
-            Quick Custom Bill (No Stock)
+            Custom Bill / DC
           </button>
         </div>
       </div>

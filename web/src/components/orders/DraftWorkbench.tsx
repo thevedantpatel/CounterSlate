@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   Sparkles,
@@ -9,6 +10,8 @@ import {
   MessageSquare,
   Brain,
   Trash2,
+  Ruler,
+  ArrowRight,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { getSupabaseBrowser } from '@/lib/supabase';
@@ -61,6 +64,7 @@ export function DraftWorkbench({
   onApproved,
   onDismissed,
 }: DraftWorkbenchProps) {
+  const router = useRouter();
   const { showToast } = useToast();
   const [activeDraftId, setActiveDraftId] = useState<string>(drafts[0]?.id || '');
   const [skuOverrides, setSkuOverrides] = useState<Record<string, string>>({});
@@ -83,6 +87,33 @@ export function DraftWorkbench({
   const einvoiceLocked = false;
   const dcOnlyLocked = !pricingEnabled;
   const effectiveMode: 'challan' | 'invoice' | 'both' = dcOnlyLocked ? 'challan' : issueMode;
+
+  const isCustomDraft = Boolean(
+    activeDraft &&
+      (activeDraft.parsed_json?.order_kind === 'custom' ||
+        (activeDraft.parsed_json?.items || []).some((it) => Boolean(it.size_spec)))
+  );
+
+  const openInCustomBill = () => {
+    if (!activeDraft || typeof window === 'undefined') return;
+    const payload = {
+      draftId: activeDraft.id,
+      buyerName: selectedParty?.name || activeDraft.parsed_json?.party_hint || '',
+      buyerPhone: selectedParty?.phone || activeDraft.sender_phone || '',
+      items: (activeDraft.parsed_json?.items || []).map((it, idx) => {
+        const key = `${activeDraft.id}:${idx}`;
+        return {
+          raw_text: it.raw_text,
+          qty: qtyOverrides[key] !== undefined ? qtyOverrides[key] : Number(it.qty) || 1,
+          uom: it.uom || 'pcs',
+          size_spec: it.size_spec || null,
+          sqft: it.sqft ?? null,
+        };
+      }),
+    };
+    window.sessionStorage.setItem('counterslate_custom_draft', JSON.stringify(payload));
+    router.push(`/new-order?mode=custom&from_draft=${activeDraft.id}`);
+  };
 
   useEffect(() => {
     const loadRules = async () => {
@@ -386,6 +417,12 @@ export function DraftWorkbench({
                     Needs Party Pick
                   </span>
                 )}
+                {(d.parsed_json?.order_kind === 'custom' ||
+                  (d.parsed_json?.items || []).some((it) => Boolean(it.size_spec))) && (
+                  <span className="rounded-full border border-[#F2D5C8] bg-[#FBF1EC] px-2 py-0.5 text-[10px] font-bold text-[#C85A32]">
+                    Custom Size
+                  </span>
+                )}
               </div>
             </button>
           );
@@ -396,6 +433,25 @@ export function DraftWorkbench({
       {activeDraft && (
         <div className="space-y-4 lg:col-span-8">
           <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_4px_20px_rgba(15,23,42,0.05)]">
+            {isCustomDraft && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F2D5C8] bg-[#FBF1EC] px-5 py-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#9E4222]">
+                  <Ruler className="h-4 w-4 shrink-0 text-[#C85A32]" />
+                  <span>
+                    Custom-Size Order Detected — route to Custom Bill / DC to calculate SqFt / full sheets and set your own pricing.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={openInCustomBill}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#C85A32] px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-[#B24D28]"
+                >
+                  Open in Custom Bill / DC (Set Pricing)
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
             {dupWarning && !dupDismissed && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-5 py-3 text-xs text-amber-900">
                 <div className="flex items-center gap-2 font-semibold">
@@ -427,7 +483,16 @@ export function DraftWorkbench({
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
                   <Sparkles className="h-3 w-3" /> AI Parsed WhatsApp Forward
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {!isCustomDraft && (
+                    <button
+                      type="button"
+                      onClick={openInCustomBill}
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:border-[#E6B8A2] hover:bg-[#FBF1EC] hover:text-[#C85A32]"
+                    >
+                      <Ruler className="h-3 w-3" /> Open as Custom DC →
+                    </button>
+                  )}
                   <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#F2D5C8] bg-[#FBF1EC] px-2.5 py-1 text-[11px] font-semibold text-[#C85A32]">
                     <Brain className="h-3 w-3" />
                     <input

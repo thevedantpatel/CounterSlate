@@ -98,6 +98,7 @@ export interface WhatsAppDraft {
   created_at: string;
   parsed_json: {
     party_hint?: string | null;
+    order_kind?: 'standard' | 'custom';
     items?: Array<{
       matched_item_id: string | null;
       raw_text: string;
@@ -105,6 +106,8 @@ export interface WhatsAppDraft {
       uom: string;
       shade_hint: string | null;
       confidence: number;
+      size_spec?: string | null;
+      sqft?: number | null;
     }>;
   };
 }

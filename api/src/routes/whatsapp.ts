@@ -1,11 +1,17 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'node:crypto';
+import multer from 'multer';
 import { z } from 'zod';
 import { getSupabaseAdmin } from '../lib/supabase';
-import { parseWhatsAppOrder } from '../services/aiParser';
+import { parseWhatsAppOrder, parseWhatsAppOrderImage } from '../services/aiParser';
 import { AuthedRequest, requireStaffAuth } from '../middleware/auth';
 
 export const whatsappRouter = Router();
+
+const ramUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 8 * 1024 * 1024 },
+});
 
 /**
  * Replies ONLY to the forwarding staff member inside the 24-hour Meta session window.
@@ -309,6 +315,85 @@ whatsappRouter.post('/ingest', requireStaffAuth, async (req: AuthedRequest, res:
 
   res.status(201).json({ ok: true, draft });
 });
+
+// ============================================================================
+// POST /whatsapp/ingest-media — Upload a photo of a DM / custom-size slip
+// Reads strictly in memory via Groq Vision, detects standard vs custom size,
+// and creates a reviewable whatsapp_drafts row.
+// ============================================================================
+whatsappRouter.post(
+  '/ingest-media',
+  requireStaffAuth,
+  ramUpload.single('file'),
+  async (req: AuthedRequest, res: Response) => {
+    const file = req.file;
+    if (!file || !file.buffer || file.buffer.length === 0) {
+      res.status(400).json({ error: 'Please upload a photo of the DM or order slip' });
+      return;
+    }
+    if (!file.mimetype.startsWith('image/')) {
+      res.status(400).json({ error: 'Only image files (JPG, PNG, WEBP) are supported' });
+      return;
+    }
+
+    const supabase = getSupabaseAdmin()!;
+    const { clientId, staffUserId } = req.staff!;
+    const caption = typeof req.body?.raw_text === 'string' ? req.body.raw_text.trim() : '';
+    const senderPhone =
+      typeof req.body?.sender_phone === 'string' && req.body.sender_phone.trim()
+        ? req.body.sender_phone.trim()
+        : '';
+
+    const [{ data: catalog }, { data: staffRow }] = await Promise.all([
+      supabase
+        .from('client_items')
+        .select('id, item_name, base_uom, ai_aliases')
+        .eq('client_id', clientId)
+        .eq('is_active', true),
+      supabase.from('staff_users').select('phone_number').eq('id', staffUserId).single(),
+    ]);
+
+    try {
+      const parsed = await parseWhatsAppOrderImage(
+        file.buffer,
+        file.mimetype,
+        caption || null,
+        (catalog || []).map((c) => ({
+          id: c.id,
+          item_name: c.item_name,
+          base_uom: c.base_uom,
+          ai_aliases: c.ai_aliases || [],
+        }))
+      );
+
+      const { data: draft, error } = await supabase
+        .from('whatsapp_drafts')
+        .insert({
+          client_id: clientId,
+          staff_user_id: staffUserId,
+          wa_message_id: `media-${crypto.randomUUID()}`,
+          sender_phone: senderPhone || staffRow?.phone_number || '910000000000',
+          raw_text: caption || '[Photo DM / Custom Size Slip]',
+          party_id: null,
+          parsed_json: parsed,
+          status: 'needs_review',
+        })
+        .select('*')
+        .single();
+
+      if (error || !draft) {
+        res.status(500).json({ error: error?.message || 'Could not save photo draft' });
+        return;
+      }
+
+      res.status(201).json({ ok: true, draft });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Could not scan DM photo',
+      });
+    }
+  }
+);
 
 // ============================================================================
 // POST /whatsapp/learn — WhatsApp Slang Learner

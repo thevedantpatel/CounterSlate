@@ -27,7 +27,7 @@ interface CommandPaletteProps {
 
 const FEATURE_SHORTCUTS = [
   { label: 'New Direct Bill / DC', keywords: 'new order bill gst challan invoice', path: '/new-order', icon: PlusCircle },
-  { label: 'Quick Custom Bill (No Stock)', keywords: 'custom bill walkin no stock gst invoice freeform', path: '/new-order?mode=custom', icon: PlusCircle },
+  { label: 'Custom Bill / DC', keywords: 'custom bill dc walkin cnc cut size sqft gst invoice freeform', path: '/new-order?mode=custom', icon: PlusCircle },
   { label: 'Sales Hub (Quotes, PI, SO, Bills)', keywords: 'sales quotation quote proforma sales order history eway unbilled dc', path: '/sales', icon: History },
   { label: 'CNC & Custom Job Cards', keywords: 'job card cnc carving custom door workshop', path: '/sales?tab=job_cards', icon: History },
   { label: 'Purchase Hub (PO, Bills, Payables)', keywords: 'purchase po supplier bill debit note payable', path: '/purchase', icon: Boxes },
